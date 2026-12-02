@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ghostbus"
+version = "0.1.0"
+description = "Ghost-trip detection, incident-aware arrival prediction and a C++ time-series DB for King County Metro"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy", "pandas", "requests", "protobuf", "gtfs-realtime-bindings", "scipy",
+  "opencv-python>=4.10,<5", "torch", "torchvision", "kafka-python", "psycopg[binary]",
+  "tensorflow", "jax", "optax", "mcp", "langgraph", "langchain-anthropic", "langchain-mcp-adapters",
+  "fastapi", "uvicorn", "onnx", "onnxruntime",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+ghostbus = "ghostbus.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "python"}
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]

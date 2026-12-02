@@ -1,0 +1,24 @@
+{
+ "held_out_window_min": 36.0,
+ "all": {
+  "n": 174834,
+  "trips": 803,
+  "official_s": 97.5,
+  "ours_s": 90.8,
+  "better_pct": 6.9
+ },
+ "camera_incident": {
+  "n": 11693,
+  "trips": 133,
+  "official_s": 115.9,
+  "ours_s": 100.7,
+  "better_pct": 13.1
+ },
+ "disrupted": {
+  "n": 25888,
+  "trips": 377,
+  "official_s": 214.1,
+  "ours_s": 200.3,
+  "better_pct": 6.5
+ }
+}

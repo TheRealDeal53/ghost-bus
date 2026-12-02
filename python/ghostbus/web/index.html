@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Bus — is your bus actually coming?</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e3e3e0; --accent:#0a6b4f; --warn:#b4530b; --ghost:#7a3db8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141416; --card:#1d1d20; --ink:#ececee; --muted:#9a9aa0; --line:#2c2c30; --accent:#3fbf8f; --warn:#f0a050; --ghost:#b98cf0; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 960px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .row { display:grid; grid-template-columns: 1.6fr 1fr; gap:18px; }
+  @media (max-width: 760px) { .row { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .card h2 { font-size:14px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  input { width:100%; padding:10px 12px; font:inherit; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); }
+  .results button { display:block; width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--line); padding:8px 2px; color:var(--ink); font:inherit; cursor:pointer; }
+  .arr { display:grid; grid-template-columns: 64px 1fr 86px; gap:10px; align-items:start; padding:12px 0; border-bottom:1px solid var(--line); }
+  .route { font-weight:700; background:var(--accent); color:#fff; border-radius:6px; text-align:center; padding:4px 0; font-variant-numeric: tabular-nums; }
+  .mins { text-align:right; font-size:22px; font-weight:650; font-variant-numeric: tabular-nums; }
+  .mins small { display:block; font-size:12px; font-weight:400; color:var(--muted); }
+  .why { color:var(--muted); font-size:13px; margin-top:3px; }
+  .ghost .route { background:var(--ghost); } .ghost .mins { color:var(--ghost); }
+  .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; border:1px solid currentColor; margin-left:6px; }
+  .late { color:var(--warn); }
+  table { width:100%; border-collapse:collapse; font-size:13px; } td { padding:5px 2px; border-bottom:1px solid var(--line); }
+  td.n { text-align:right; font-variant-numeric: tabular-nums; }
+  .stat { font-size:28px; font-weight:650; } .muted { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ghost Bus</h1>
+  <p class="sub">King County Metro arrivals that say <em>why</em> — and flag trips that aren't really coming.</p>
+  <div class="row">
+    <section class="card">
+      <h2>Your stop</h2>
+      <input id="q" placeholder="Search a stop, e.g. 3rd Ave & Pike St" autocomplete="off">
+      <div class="results" id="results"></div>
+      <div id="arrivals"></div>
+    </section>
+    <div>
+      <section class="card" style="margin-bottom:18px">
+        <h2>Ghost trips today</h2>
+        <div id="ghosts" class="muted">loading…</div>
+      </section>
+      <section class="card" style="margin-bottom:18px">
+        <h2>Running late now</h2>
+        <div id="late" class="muted">loading…</div>
+      </section>
+      <section class="card">
+        <h2>Camera incidents</h2>
+        <div id="incidents" class="muted">loading…</div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let stopId = new URLSearchParams(location.search).get("stop");
+let timer;
+$("q").addEventListener("input", () => {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const q = $("q").value.trim();
+    if (q.length < 3) { $("results").innerHTML = ""; return; }
+    const r = await fetch(`/stops?q=${encodeURIComponent(q)}`).then(r => r.json());
+    $("results").innerHTML = r.map(s => `<button data-id="${esc(s.stop_id)}">${esc(s.name)} <span class="muted">#${esc(s.stop_id)}</span></button>`).join("");
+    $("results").querySelectorAll("button").forEach(b => b.onclick = () => { stopId = b.dataset.id; $("results").innerHTML = ""; history.replaceState(null, "", `?stop=${stopId}`); loadArrivals(); });
+  }, 200);
+});
+async function loadArrivals() {
+  if (!stopId) return;
+  const d = await fetch(`/arrivals?stop_id=${encodeURIComponent(stopId)}`).then(r => r.json());
+  const rows = d.arrivals.map(a => {
+    const diff = Math.round((a.eta - a.official_eta) / 60);
+    const off = a.source === "ghostbus" && Math.abs(diff) >= 1 ? `<small>app says ${Math.round((a.official_eta - d.now) / 60)} min</small>` : `<small>${a.source === "ghostbus" ? "live" : "scheduled"}</small>`;
+    const mins = a.likely_ghost ? "?" : Math.max(0, Math.round(a.minutes));
+    return `<div class="arr ${a.likely_ghost ? "ghost" : ""}">
+      <div class="route">${esc(a.route)}</div>
+      <div><strong>${esc(a.headsign)}</strong>${a.likely_ghost ? '<span class="tag">likely ghost</span>' : ""}
+        <div class="why">${esc(a.why || (a.live ? "" : "Not on the road yet"))}</div></div>
+      <div class="mins">${mins}${a.likely_ghost ? "" : " min"}${off}</div></div>`;
+  }).join("");
+  $("arrivals").innerHTML = `<p class="muted" style="margin:14px 0 0">${esc(d.stop)} · updated ${new Date(d.now * 1000).toLocaleTimeString()}</p>` + (rows || '<p class="muted">No arrivals in the next hour.</p>');
+}
+async function loadSide() {
+  const g = await fetch("/ghosts").then(r => r.json());
+  const s = g.summary;
+  $("ghosts").innerHTML = `<div class="stat">${s.ghosts}</div><div class="muted">ghost trips across ${s.ghost_routes} routes (${s.confirmed_ghosts} confirmed) · ${s.announced_cancellations} announced cancellations · ${s.predicted_trips} trips tracked</div>`;
+  const l = await fetch("/late?min_delay_s=600&limit=8").then(r => r.json());
+  $("late").innerHTML = l.length ? `<table>${l.map(x => `<tr><td><strong>${esc(x.route)}</strong></td><td class="muted">bus ${esc(x.vehicle)}</td><td class="n late">+${Math.round(x.delay_s / 60)} min</td></tr>`).join("")}</table>` : "Nothing over 10 minutes late.";
+  const inc = await fetch("/incidents").then(r => r.json());
+  $("incidents").innerHTML = inc.length ? `<table>${inc.slice(0, 8).map(i => `<tr><td>${esc(i.kind.replaceAll("_", " "))}</td><td class="muted">${esc(i.camera_id)}</td><td class="n">${new Date(i.start_ts * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</td></tr>`).join("")}</table>` : "No active incidents.";
+}
+loadArrivals(); loadSide();
+setInterval(() => { loadArrivals(); loadSide(); }, 30000);
+</script>
+</body>
+</html>

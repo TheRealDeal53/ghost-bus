@@ -1,0 +1,33 @@
+"""ghostbus <command> [args]  — one entry point for every service and job."""
+from __future__ import annotations
+
+import importlib
+import sys
+
+COMMANDS = {
+    "archive": ("ghostbus.archive", "poll the GTFS-rt feeds and archive raw snapshots"),
+    "ingest": ("ghostbus.ingest", "Kafka produce/consume or direct ingest into GhostDB"),
+    "serve": ("ghostbus.service", "rider API + web page (ingest, prediction, explanations)"),
+    "cameras": ("ghostbus.cameras", "select corridor cameras / archive anonymised snapshots"),
+    "detect": ("ghostbus.detect", "detect incidents in camera snapshots"),
+    "evaluate": ("ghostbus.evaluate", "replay the archive and score predictions vs the official feed"),
+    "train-forecast": ("ghostbus.forecast", "train the TensorFlow residual model and export ONNX"),
+    "holding": ("ghostbus.holding", "bunching simulator + learned holding policy (JAX)"),
+    "agent": ("ghostbus.agent", "ask the rider agent a question (Claude or free local model + MCP)"),
+    "mcp": ("ghostbus.mcp_server", "run the MCP server (stdio)"),
+}
+
+
+def main() -> None:
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        print("usage: ghostbus <command> [args]\n")
+        for k, (_, d) in COMMANDS.items():
+            print(f"  {k:15s} {d}")
+        sys.exit(0 if len(sys.argv) < 2 else 2)
+    mod = importlib.import_module(COMMANDS[sys.argv[1]][0])
+    sys.argv = [f"ghostbus {sys.argv[1]}"] + sys.argv[2:]
+    mod.main()
+
+
+if __name__ == "__main__":
+    main()

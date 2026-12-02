@@ -1,0 +1,4 @@
+SELECT route, avg(delay) AS d FROM positions GROUP BY route ORDER BY d DESC LIMIT 10
+SELECT count(*) FROM positions WHERE delay > 300 AND speed < 2 AND stop_seq >= 5
+SELECT count(*), avg(speed) FROM positions WHERE lat BETWEEN 47.59 AND 47.62 AND lon BETWEEN -122.35 AND -122.32 AND delay > 120
+SELECT bucket(ts, 1h) AS h, avg(delay) FROM positions WHERE route = '102615' GROUP BY h ORDER BY h
