@@ -1,0 +1,58 @@
+{
+ "queries": [
+  "SELECT route, avg(delay) AS d FROM positions GROUP BY route ORDER BY d DESC LIMIT 10",
+  "SELECT count(*) FROM positions WHERE delay > 300 AND speed < 2 AND stop_seq >= 5",
+  "SELECT count(*), avg(speed) FROM positions WHERE lat BETWEEN 47.59 AND 47.62 AND lon BETWEEN -122.35 AND -122.32 AND delay > 120",
+  "SELECT bucket(ts, 1h) AS h, avg(delay) FROM positions WHERE route = '102615' GROUP BY h ORDER BY h"
+ ],
+ "modes": {
+  "threads=1": [
+   221.45,
+   63.85,
+   91.13,
+   22.77
+  ],
+  "threads=2": [
+   114.44,
+   32.58,
+   46.13,
+   11.28
+  ],
+  "threads=4": [
+   72.37,
+   19.74,
+   23.31,
+   5.82
+  ],
+  "threads=10": [
+   43.95,
+   11.01,
+   13.62,
+   3.12
+  ],
+  "threads=10,no-simd": [
+   44.21,
+   13.97,
+   15.43,
+   3.4
+  ],
+  "threads=1,no-simd": [
+   220.68,
+   81.18,
+   98.28,
+   22.66
+  ],
+  "threads=1,jit": [
+   222.43,
+   61.84,
+   94.47,
+   22.68
+  ],
+  "threads=10,jit": [
+   42.37,
+   12.48,
+   14.13,
+   3.43
+  ]
+ }
+}

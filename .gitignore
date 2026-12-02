@@ -1,0 +1,24 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+engine/build*/
+# runtime data (archives, camera images, databases, logs) stays local;
+# only the small result files the README cites are tracked
+data/*
+!data/summary.json
+!data/eval/
+data/eval/*
+!data/eval/*_metrics.json
+!data/eval/kf_tuning.json
+!data/models/
+data/models/*
+!data/models/*.json
+!data/models/residual.onnx
+!data/models/residual.keras
+!data/models/holding_policy.npy
+bench/positions.csv
+bench/gdb/
+.brew-install*.log
+.pip-install*.log
+.DS_Store

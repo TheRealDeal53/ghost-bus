@@ -1,0 +1,21 @@
+{
+ "archive_hours": 1.1,
+ "snapshots": 133,
+ "ghosts": {
+  "predicted_trips": 1828,
+  "ghosts": 9,
+  "confirmed_ghosts": 6,
+  "ghost_routes": 4,
+  "late_start": 0,
+  "late_appeared": 3,
+  "announced_cancellations": 7
+ },
+ "ghosts_per_day_extrapolated": 196.3,
+ "incidents": [
+  {
+   "kind": "congestion",
+   "n": 9
+  }
+ ],
+ "generated": "2026-12-01 12:15"
+}

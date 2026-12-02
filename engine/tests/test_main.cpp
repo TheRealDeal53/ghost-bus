@@ -1,0 +1,521 @@
+// GhostDB test suite: codec round-trips, block sealing, persistence and crash
+// recovery, and a randomized differential test of the query engine against a
+// brute-force reference across SIMD/scalar, JIT/interpreted and thread counts.
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <random>
+#include <set>
+#include <sstream>
+
+#include "ghostdb/bitstream.h"
+#include "ghostdb/codecs.h"
+#include "ghostdb/jit.h"
+#include "ghostdb/query.h"
+#include "ghostdb/simd.h"
+#include "ghostdb/table.h"
+#include "ghostdb/thread_pool.h"
+
+using namespace ghostdb;
+
+static int g_fail = 0, g_checks = 0;
+#define CHECK(cond)                                                                 \
+  do {                                                                              \
+    ++g_checks;                                                                     \
+    if (!(cond)) {                                                                  \
+      ++g_fail;                                                                     \
+      std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #cond "\n";    \
+      if (g_fail > 20) std::exit(1);                                                \
+    }                                                                               \
+  } while (0)
+
+static std::string tmpdir(const char* name) {
+  std::string d = "/tmp/ghostdb-test-" + std::string(name) + "-" + std::to_string(getpid());
+  std::string cmd = "rm -rf '" + d + "'";
+  (void)std::system(cmd.c_str());
+  return d;
+}
+
+static void test_bitstream() {
+  std::mt19937_64 rng(1);
+  std::vector<std::pair<uint64_t, unsigned>> vals;
+  BitWriter w;
+  for (int i = 0; i < 20000; ++i) {
+    unsigned nb = unsigned(rng() % 65);
+    uint64_t v = rng();
+    if (nb < 64) v &= (uint64_t(1) << nb) - 1;
+    if (nb == 0) v = 0;
+    vals.push_back({v, nb});
+    w.write(v, nb);
+  }
+  std::vector<uint8_t> bytes;
+  w.append_to(bytes);
+  BitReader r(bytes.data(), bytes.size());
+  bool ok = true;
+  for (auto& [v, nb] : vals) ok &= r.read(nb) == v;
+  CHECK(ok);
+}
+
+static void test_codecs() {
+  std::mt19937_64 rng(2);
+  for (int trial = 0; trial < 200; ++trial) {
+    size_t n = size_t(rng() % 5000);
+    std::vector<int64_t> ts(n);
+    int64_t t = int64_t(rng() % 2000000000000ull);
+    for (size_t i = 0; i < n; ++i) {
+      int mode = int(rng() % 10);
+      if (mode == 0) t = int64_t(rng());  // wild jumps incl. sign flips
+      else t += 30000 + int64_t(rng() % 3000) - 1500;
+      ts[i] = t;
+    }
+    if (n > 2 && trial % 7 == 0) { ts[1] = INT64_MIN; ts[2] = INT64_MAX; }
+    if (trial % 3 == 1)  // whole-second reports: exercises the GCD scaling path
+      for (size_t i = 0; i < n; ++i) ts[i] = (int64_t(1796150000) + int64_t(i) * 30 + int64_t(rng() % 7)) * 1000;
+    if (trial % 11 == 2)  // descending + repeated values
+      for (size_t i = 0; i < n; ++i) ts[i] = int64_t(5000000) - int64_t(i / 3) * 2000;
+    auto e = encode_ts(ts.data(), n);
+    std::vector<int64_t> o(n);
+    decode_ts(e.data(), e.size(), n, o.data());
+    CHECK(o == ts);
+
+    std::vector<double> f(n);
+    double x = 47.6;
+    for (size_t i = 0; i < n; ++i) {
+      int mode = int(rng() % 20);
+      if (mode == 0) x = NAN;
+      else if (mode == 1) x = INFINITY;
+      else if (mode == 2) x = -0.0;
+      else if (mode == 3) {}  // repeat
+      else if (mode == 4) { uint64_t b = rng(); std::memcpy(&x, &b, 8); }
+      else x = 47.6 + double(int64_t(rng() % 20000) - 10000) * 1e-7;
+      f[i] = x;
+    }
+    auto ef = encode_f64(f.data(), n);
+    std::vector<double> of(n);
+    decode_f64(ef.data(), ef.size(), n, of.data());
+    CHECK(n == 0 || std::memcmp(of.data(), f.data(), n * 8) == 0);
+    // decimal-friendly data (speeds to 0.01, whole degrees, NaN gaps) must pick the decimal codec and round-trip
+    std::vector<double> dsp(n);
+    for (size_t i = 0; i < n; ++i)
+      dsp[i] = (rng() % 7 == 0) ? NAN : double(int64_t(rng() % 3500)) / (trial % 2 ? 100.0 : 1.0);
+    auto ed = encode_f64(dsp.data(), n);
+    std::vector<double> od(n);
+    decode_f64(ed.data(), ed.size(), n, od.data());
+    CHECK(n == 0 || std::memcmp(od.data(), dsp.data(), n * 8) == 0);
+    CHECK(n == 0 || std::string(f64_codec_name(ed.data(), ed.size())) == "decimal");
+    CHECK(n < 100 || ed.size() < n * 3);
+
+    std::vector<int32_t> iv(n);
+    int32_t cur = int32_t(rng() % 1000);
+    for (size_t i = 0; i < n; ++i) {
+      int mode = int(rng() % 12);
+      if (mode == 0) iv[i] = kNullI32;
+      else if (mode == 1) iv[i] = INT32_MAX;
+      else if (mode == 2) iv[i] = INT32_MIN + 1;
+      else { cur += int32_t(rng() % 7) - 3; iv[i] = cur; }
+    }
+    if (trial % 5 == 0) std::fill(iv.begin(), iv.end(), kNullI32);
+    if (trial % 6 == 0) std::fill(iv.begin(), iv.end(), 42);
+    for (I32Codec c : {I32_FOR, I32_RLE, I32_DFOR}) {
+      auto ei = encode_i32_with(iv.data(), n, c);
+      std::vector<int32_t> oi(n);
+      decode_i32(ei.data(), ei.size(), n, oi.data());
+      CHECK(oi == iv);
+    }
+    auto ea = encode_i32(iv.data(), n);
+    std::vector<int32_t> oa(n);
+    decode_i32(ea.data(), ea.size(), n, oa.data());
+    CHECK(oa == iv);
+  }
+}
+
+static void test_simd_kernels() {
+  std::mt19937_64 rng(3);
+  for (int trial = 0; trial < 50; ++trial) {
+    size_t n = size_t(rng() % 300);
+    std::vector<int64_t> a(n);
+    std::vector<int32_t> b(n);
+    std::vector<double> c(n);
+    for (size_t i = 0; i < n; ++i) {
+      a[i] = int64_t(rng() % 100) - 50;
+      b[i] = int32_t(rng() % 100) - 50;
+      c[i] = (rng() % 10 == 0) ? NAN : double(int(rng() % 100) - 50) / 3;
+    }
+    if (n) b[0] = INT32_MIN;
+    std::vector<uint8_t> m1(n, 0xFF), m2(n, 0xFF);
+    int32_t set[3] = {1, 7, -3};
+    for (int pass = 0; pass < 2; ++pass) {
+      set_simd_enabled(pass == 1);
+      auto& m = pass ? m2 : m1;
+      filter_range_i64(a.data(), n, -10, 30, m.data());
+      filter_range_i32(b.data(), n, INT32_MIN, 20, m.data());
+      filter_range_f64(c.data(), n, -5, 12, m.data());
+      filter_in_i32(b.data(), n, set, 3, trial % 2 == 0, m.data());
+    }
+    set_simd_enabled(true);
+    CHECK(m1 == m2);
+    std::vector<uint32_t> idx(n);
+    size_t k = mask_to_indices(m2.data(), n, idx.data());
+    size_t expect = size_t(std::count_if(m2.begin(), m2.end(), [](uint8_t x) { return x != 0; }));
+    CHECK(k == expect);
+  }
+}
+
+// ------------------------------------------------------------------ dataset
+struct Row {
+  int64_t ts;
+  std::string vehicle, route, trip;
+  double lat, lon, speed, bearing;
+  int32_t delay, stop_seq;
+};
+
+static std::vector<Row> make_rows(size_t n, uint64_t seed) {
+  std::mt19937_64 rng(seed);
+  std::vector<Row> rows;
+  int64_t t0 = 1796150000000;
+  for (size_t i = 0; i < n; ++i) {
+    Row r;
+    int route = int(rng() % 23);
+    int veh = route * 10 + int(rng() % 8);
+    r.ts = t0 + int64_t(i) * 37 + int64_t(rng() % 5000);
+    r.vehicle = "v" + std::to_string(veh);
+    r.route = std::to_string(100000 + route);
+    r.trip = rng() % 15 == 0 ? std::string() : "t" + std::to_string(veh * 100 + int(i / 2000));
+    r.lat = 47.5 + double(rng() % 100000) * 1e-6;
+    r.lon = -122.4 + double(rng() % 100000) * 1e-6;
+    r.speed = rng() % 9 == 0 ? NAN : double(rng() % 200) / 10.0;
+    r.bearing = double(rng() % 360);
+    r.delay = rng() % 11 == 0 ? kNullI32 : int32_t(rng() % 1800) - 300;
+    r.stop_seq = rng() % 13 == 0 ? kNullI32 : int32_t(rng() % 60);
+    rows.push_back(r);
+  }
+  return rows;
+}
+
+static void append_rows(Table& t, const std::vector<Row>& rows, size_t from, size_t to) {
+  std::vector<RowInput> in;
+  for (size_t i = from; i < to; ++i) {
+    const Row& r = rows[i];
+    RowInput x;
+    x.ts_ms = r.ts;
+    x.vehicle = r.vehicle;
+    x.route = r.route;
+    x.trip = r.trip;
+    x.lat = r.lat;
+    x.lon = r.lon;
+    x.speed = r.speed;
+    x.bearing = r.bearing;
+    x.delay = r.delay;
+    x.stop_seq = r.stop_seq;
+    in.push_back(x);
+  }
+  t.append(in.data(), in.size());
+}
+
+static int64_t count_rows(Table& t, ThreadPool& p) {
+  auto rs = run_query("SELECT count(*) FROM positions", t, p, nullptr, {});
+  return rs.rows[0][0].i;
+}
+
+// Regression: open rows in the WAL must survive repeated reopen cycles once
+// sealed segments exist (the MANIFEST used to be clobbered on every reopen).
+static void test_reopen_cycles() {
+  std::string dir = tmpdir("reopen");
+  auto rows = make_rows(50000, 41);
+  for (auto& r : rows) r.route = (r.route < "100012") ? "A" : "B";  // 2 routes -> blocks seal
+  ThreadPool pool(1);
+  {
+    Table t(dir);
+    append_rows(t, rows, 0, 50000);
+    t.checkpoint();
+    CHECK(t.stats().sealed_rows > 0 && t.stats().active_rows > 0);
+  }
+  for (int cycle = 0; cycle < 3; ++cycle) {
+    Table t(dir);
+    CHECK(count_rows(t, pool) == 50000);
+  }
+  {
+    Table t(dir);
+    append_rows(t, rows, 0, 1000);  // more rows after reopen
+  }
+  Table t(dir);
+  CHECK(count_rows(t, pool) == 51000);
+  // single writer: a second open of the same directory is refused while t is open
+  bool refused = false;
+  try {
+    Table t2(dir);
+  } catch (const std::exception&) {
+    refused = true;
+  }
+  CHECK(refused);
+}
+
+static void test_persistence() {
+  std::string dir = tmpdir("persist");
+  auto rows = make_rows(60000, 11);
+  ThreadPool pool(3);
+  {
+    Table t(dir);
+    append_rows(t, rows, 0, 30000);
+    t.checkpoint();
+    append_rows(t, rows, 30000, 45000);
+  }  // destructor checkpoints
+  {
+    Table t(dir);
+    CHECK(count_rows(t, pool) == 45000);
+    CHECK(t.stats().active_rows + t.stats().sealed_rows == 45000);
+  }
+  // crash: child appends without checkpoint and exits without destructors
+  pid_t pid = fork();
+  if (pid == 0) {
+    Table* t = new Table(dir);
+    append_rows(*t, rows, 45000, 60000);
+    _exit(0);
+  }
+  int status = 0;
+  waitpid(pid, &status, 0);
+  {
+    Table t(dir);
+    CHECK(count_rows(t, pool) == 60000);
+    auto rs = run_query("SELECT count(*), sum(delay), count_distinct(vehicle) FROM positions WHERE route = '100003'", t,
+                        pool, nullptr, {});
+    int64_t c = 0, s = 0;
+    std::set<std::string> v;
+    for (auto& r : rows)
+      if (r.route == "100003") {
+        c++;
+        if (r.delay != kNullI32) s += r.delay;
+        v.insert(r.vehicle);
+      }
+    CHECK(rs.rows[0][0].i == c);
+    CHECK(std::llround(rs.rows[0][1].f) == s);
+    CHECK(rs.rows[0][2].i == int64_t(v.size()));
+  }
+  // torn WAL tail must be ignored, not crash
+  {
+    std::string m = dir + "/MANIFEST";
+    FILE* f = std::fopen(m.c_str(), "r");
+    char buf[256] = {0};
+    size_t len = std::fread(buf, 1, sizeof buf - 1, f);
+    std::fclose(f);
+    std::string s(buf, len);
+    std::string walid = s.substr(s.find("wal ") + 4);
+    walid = walid.substr(0, walid.find('\n'));
+    std::string wp = dir + "/wal_" + walid + ".log";
+    FILE* w = std::fopen(wp.c_str(), "ab");
+    const char junk[] = "\x40\x00\x00\x00garbage";
+    std::fwrite(junk, 1, sizeof junk, w);
+    std::fclose(w);
+    Table t(dir);
+    CHECK(count_rows(t, pool) == 60000);
+  }
+}
+
+// ------------------------------------------------------------------ differential query test
+struct Pred {
+  std::string sql;
+  std::function<bool(const Row&)> fn;
+};
+
+static void test_queries() {
+  std::string dir = tmpdir("query");
+  auto rows = make_rows(120000, 21);
+  Table t(dir);
+  append_rows(t, rows, 0, 100000);
+  t.checkpoint();
+  append_rows(t, rows, 100000, rows.size());  // some rows stay in open buffers
+  std::mt19937_64 rng(5);
+  std::vector<std::unique_ptr<ThreadPool>> pools;
+  pools.push_back(std::make_unique<ThreadPool>(0));
+  pools.push_back(std::make_unique<ThreadPool>(5));
+  JitCompiler jit;
+  int64_t tmin = rows.front().ts, tmax = rows.back().ts;
+
+  auto gen_pred = [&]() -> Pred {
+    switch (rng() % 10) {
+      case 0: {
+        int64_t a = tmin + int64_t(rng() % uint64_t(tmax - tmin)), b = a + int64_t(rng() % 2000000);
+        return {"ts BETWEEN " + std::to_string(a) + " AND " + std::to_string(b), [=](const Row& r) { return r.ts >= a && r.ts <= b; }};
+      }
+      case 1: {
+        std::set<std::string> s;
+        int k = 1 + int(rng() % 3);
+        for (int i = 0; i < k; ++i) s.insert(std::to_string(100000 + int(rng() % 25)));  // may include unknown routes
+        std::string sql = "route IN (";
+        bool first = true;
+        for (auto& x : s) { sql += (first ? "'" : ", '") + x + "'"; first = false; }
+        return {sql + ")", [=](const Row& r) { return s.count(r.route) > 0; }};
+      }
+      case 2: {
+        std::string v = "v" + std::to_string(rng() % 230);
+        return {"vehicle = '" + v + "'", [=](const Row& r) { return r.vehicle == v; }};
+      }
+      case 3: {
+        int k = int(rng() % 1800) - 300;
+        return {"delay > " + std::to_string(k), [=](const Row& r) { return r.delay != kNullI32 && r.delay > k; }};
+      }
+      case 4: {
+        int k = int(rng() % 1800) - 300;
+        return {"delay <= " + std::to_string(k), [=](const Row& r) { return r.delay != kNullI32 && r.delay <= k; }};
+      }
+      case 5: {
+        double k = 47.5 + double(rng() % 100000) * 1e-6;
+        std::ostringstream s;
+        s.precision(17);
+        s << k;
+        return {"lat >= " + s.str(), [=](const Row& r) { return r.lat >= k; }};
+      }
+      case 6: {
+        double k = double(rng() % 200) / 10.0;
+        std::ostringstream s;
+        s.precision(17);
+        s << k;
+        return {"speed < " + s.str(), [=](const Row& r) { return r.speed < k; }};
+      }
+      case 7: {
+        std::string r0 = std::to_string(100000 + int(rng() % 23));
+        return {"route != '" + r0 + "'", [=](const Row& r) { return r.route != r0; }};
+      }
+      case 8: {
+        int k = int(rng() % 60);
+        return {"stop_seq = " + std::to_string(k), [=](const Row& r) { return r.stop_seq == k; }};
+      }
+      default: {
+        int k = int(rng() % 60);
+        return {"stop_seq != " + std::to_string(k), [=](const Row& r) { return r.stop_seq != kNullI32 && r.stop_seq != k; }};
+      }
+    }
+  };
+
+  int nqueries = 0;
+  for (int trial = 0; trial < 150; ++trial) {
+    std::vector<Pred> preds;
+    int np = int(rng() % 4);
+    for (int i = 0; i < np; ++i) preds.push_back(gen_pred());
+    std::string where;
+    for (size_t i = 0; i < preds.size(); ++i) where += (i ? " AND " : " WHERE ") + preds[i].sql;
+    auto match = [&](const Row& r) {
+      for (auto& p : preds)
+        if (!p.fn(r)) return false;
+      return true;
+    };
+    // reference
+    struct Ref { int64_t c = 0, cd = 0; double sd = 0; int64_t tmin = INT64_MAX; double lmax = -INFINITY; std::set<std::string> veh; };
+    std::map<std::string, Ref> ref;
+    Ref total;
+    for (auto& r : rows) {
+      if (!match(r)) continue;
+      for (Ref* x : {&ref[r.route], &total}) {
+        x->c++;
+        if (r.delay != kNullI32) { x->cd++; x->sd += r.delay; }
+        x->tmin = std::min(x->tmin, r.ts);
+        x->lmax = std::max(x->lmax, r.lat);
+        x->veh.insert(r.vehicle);
+      }
+    }
+    std::string q1 = "SELECT route, count(*), count(delay), sum(delay), min(ts), max(lat), count_distinct(vehicle) FROM positions" +
+                     where + " GROUP BY route ORDER BY route";
+    std::string q2 = "SELECT count(*) AS n FROM positions" + where;
+    std::string q3 = "SELECT vehicle, ts, delay FROM positions" + where + " ORDER BY ts DESC, vehicle LIMIT 5";
+    for (int cfg = 0; cfg < 4; ++cfg) {
+      set_simd_enabled(cfg != 1);
+      QueryOptions qo;
+      qo.jit = cfg == 3;
+      ThreadPool& pool = *pools[cfg == 2 ? 0 : 1];
+      ResultSet a, b, c;
+      try {
+        a = run_query(q1, t, pool, &jit, qo);
+        b = run_query(q2, t, pool, &jit, qo);
+        c = run_query(q3, t, pool, &jit, qo);
+      } catch (const std::exception& e) {
+        std::cerr << "query failed: " << e.what() << "\n  " << q1 << "\n";
+        CHECK(false);
+        continue;
+      }
+      nqueries += 3;
+      CHECK(b.rows.size() == 1 && b.rows[0][0].i == total.c);
+      size_t nonempty = 0;
+      for (auto& [k, v] : ref) nonempty += v.c > 0;
+      CHECK(a.rows.size() == nonempty);
+      for (auto& row : a.rows) {
+        auto it = ref.find(row[0].s);
+        if (it == ref.end()) { CHECK(false); continue; }
+        const Ref& x = it->second;
+        CHECK(row[1].i == x.c);
+        CHECK(row[2].i == x.cd);
+        CHECK((x.cd == 0 && row[3].t == VType::NUL) || std::fabs(row[3].f - x.sd) < 1e-6);
+        CHECK(row[4].i == x.tmin);
+        CHECK(row[5].f == x.lmax);
+        CHECK(row[6].i == int64_t(x.veh.size()));
+      }
+      // top-5 by ts desc
+      std::vector<const Row*> m;
+      for (auto& r : rows)
+        if (match(r)) m.push_back(&r);
+      std::sort(m.begin(), m.end(), [](const Row* x, const Row* y) { return x->ts != y->ts ? x->ts > y->ts : x->vehicle < y->vehicle; });
+      CHECK(c.rows.size() == std::min<size_t>(5, m.size()));
+      for (size_t i = 0; i < c.rows.size() && i < m.size(); ++i) CHECK(c.rows[i][1].i == m[i]->ts);
+    }
+  }
+  set_simd_enabled(true);
+  std::cout << "  differential: " << nqueries << " query executions compared with the reference\n";
+
+  // a few fixed semantics checks
+  ThreadPool& pool = *pools[1];
+  auto one = [&](const std::string& q) { return run_query(q, t, pool, &jit, {}); };
+  CHECK(one("SELECT count(*) FROM positions WHERE route = 'nope'").rows[0][0].i == 0);
+  CHECK(one("SELECT count(*) FROM positions WHERE delay > 5m").rows[0][0].i ==
+        int64_t(std::count_if(rows.begin(), rows.end(), [](const Row& r) { return r.delay != kNullI32 && r.delay > 300; })));
+  auto bk = one("SELECT bucket(ts, 1h) AS hour, count(*) FROM positions GROUP BY hour ORDER BY hour");
+  int64_t sum = 0;
+  for (auto& r : bk.rows) { CHECK(r[0].i % 3600000 == 0); sum += r[1].i; }
+  CHECK(sum == int64_t(rows.size()));
+  auto ex = one("EXPLAIN SELECT route, avg(delay) FROM positions WHERE route IN ('100001') GROUP BY route");
+  CHECK(!ex.rows.empty());
+  bool threw = false;
+  try { one("SELECT nope FROM positions"); } catch (const QueryError&) { threw = true; }
+  CHECK(threw);
+  threw = false;
+  try { one("SELECT route, count(*) FROM positions"); } catch (const QueryError&) { threw = true; }
+  CHECK(threw);
+  // zone maps actually skip: with dense per-route data, a narrow time window
+  // and a route filter should skip almost every sealed block
+  {
+    std::string d2 = tmpdir("zone");
+    Table z(d2);
+    auto dense = make_rows(200000, 31);
+    for (auto& r : dense) r.route = (r.route < "100012") ? "A" : "B";
+    append_rows(z, dense, 0, dense.size());
+    auto zr = run_query("SELECT count(*) FROM positions WHERE route = 'A' AND ts BETWEEN " + std::to_string(dense[0].ts) +
+                        " AND " + std::to_string(dense[0].ts + 60000), z, pool, &jit, {});
+    int64_t expect = std::count_if(dense.begin(), dense.end(), [&](const Row& r) {
+      return r.route == "A" && r.ts >= dense[0].ts && r.ts <= dense[0].ts + 60000; });
+    CHECK(zr.rows[0][0].i == expect);
+    CHECK(zr.stats.blocks_total >= 40);
+    CHECK(zr.stats.blocks_skipped >= zr.stats.blocks_total - 2);
+  }
+  int64_t ms;
+  CHECK(parse_time("2026-12-01T08:00:00-08:00", &ms) && format_time(ms) == "2026-12-01T16:00:00Z");
+}
+
+int main() {
+  std::cout << "bitstream\n";
+  test_bitstream();
+  std::cout << "codecs\n";
+  test_codecs();
+  std::cout << "simd kernels (" << simd_isa() << ")\n";
+  test_simd_kernels();
+  std::cout << "persistence + crash recovery\n";
+  test_persistence();
+  test_reopen_cycles();
+  std::cout << "query engine\n";
+  test_queries();
+  std::cout << (g_fail ? "FAILED " : "OK ") << g_checks - g_fail << "/" << g_checks << " checks passed\n";
+  return g_fail ? 1 : 0;
+}

@@ -1,0 +1,13 @@
+{
+ "archive_days": 0.044,
+ "masked_features": [
+  4,
+  5
+ ],
+ "train_samples": 282170,
+ "test_samples": 113653,
+ "test_mae_official_s": 89.0804414353295,
+ "test_mae_kalman_s": 94.50750521052234,
+ "test_mae_kalman_plus_model_s": 83.40609924728192,
+ "onnx": "models/residual.onnx"
+}
