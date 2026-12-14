@@ -22,9 +22,22 @@
 #include "ghostdb/table.h"
 #include "ghostdb/thread_pool.h"
 
+#ifdef GHOSTDB_GTEST
+#include <gtest/gtest.h>
+#endif
+
 using namespace ghostdb;
 
 static int g_fail = 0, g_checks = 0;
+#ifdef GHOSTDB_GTEST
+// Under GoogleTest every CHECK is a non-fatal expectation, so one run reports
+// all failures with file/line; the standalone build below keeps its own counter.
+#define CHECK(cond)                     \
+  do {                                  \
+    ++g_checks;                         \
+    EXPECT_TRUE(cond) << #cond;         \
+  } while (0)
+#else
 #define CHECK(cond)                                                                 \
   do {                                                                              \
     ++g_checks;                                                                     \
@@ -34,6 +47,7 @@ static int g_fail = 0, g_checks = 0;
       if (g_fail > 20) std::exit(1);                                                \
     }                                                                               \
   } while (0)
+#endif
 
 static std::string tmpdir(const char* name) {
   std::string d = "/tmp/ghostdb-test-" + std::string(name) + "-" + std::to_string(getpid());
@@ -504,6 +518,14 @@ static void test_queries() {
   CHECK(parse_time("2026-12-01T08:00:00-08:00", &ms) && format_time(ms) == "2026-12-01T16:00:00Z");
 }
 
+#ifdef GHOSTDB_GTEST
+TEST(Bitstream, RandomWidthRoundTrip) { test_bitstream(); }
+TEST(Codecs, TimestampFloatIntegerRoundTrip) { test_codecs(); }
+TEST(Simd, VectorMatchesScalar) { test_simd_kernels(); }
+TEST(Storage, WalCrashRecoveryAndTornTail) { test_persistence(); }
+TEST(Storage, ReopenCyclesKeepManifestAndLock) { test_reopen_cycles(); }
+TEST(Query, DifferentialAgainstReference) { test_queries(); }
+#else
 int main() {
   std::cout << "bitstream\n";
   test_bitstream();
@@ -519,3 +541,4 @@ int main() {
   std::cout << (g_fail ? "FAILED " : "OK ") << g_checks - g_fail << "/" << g_checks << " checks passed\n";
   return g_fail ? 1 : 0;
 }
+#endif

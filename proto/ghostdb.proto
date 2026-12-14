@@ -1,0 +1,43 @@
+syntax = "proto3";
+package ghostdb.v1;
+
+// GhostDB over the network. Results stream back in row batches so a large scan
+// never has to fit in one message.
+service GhostDB {
+  rpc Query(QueryRequest) returns (stream RowBatch);
+  rpc Explain(QueryRequest) returns (ExplainReply);
+  rpc Stats(StatsRequest) returns (StatsReply);
+}
+
+message QueryRequest {
+  string sql = 1;
+  uint32 batch_rows = 2;  // rows per streamed batch (default 1000)
+}
+
+message Value {
+  oneof v {
+    int64 i = 1;
+    double f = 2;
+    string s = 3;
+    bool null = 4;
+  }
+}
+
+message Row { repeated Value values = 1; }
+
+message RowBatch {
+  repeated string columns = 1;     // sent on the first batch only
+  repeated Row rows = 2;
+  ScanStats stats = 3;             // sent on the last batch only
+}
+
+message ScanStats {
+  uint64 blocks_total = 1;
+  uint64 blocks_skipped = 2;
+  uint64 rows_scanned = 3;
+  double exec_ms = 4;
+}
+
+message ExplainReply { string plan = 1; }
+message StatsRequest {}
+message StatsReply { string json = 1; }

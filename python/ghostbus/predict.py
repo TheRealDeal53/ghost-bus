@@ -82,14 +82,18 @@ class TripState:
     kf: LatenessKF | None = None
     traj: list = field(default_factory=list)  # (ts, s)
     speed: float = 0.0
+    start_date: str = ""  # service day: the same trip_id runs every day
 
     def sched_time_at(self, d) -> np.ndarray:
         return np.interp(d, self.stop_dist, self.stop_time)
 
 
 class Predictor:
-    def __init__(self, gtfs: GTFS, incidents=None, residual=None, kf_q: float = 1e-6, trend_tau: float = TREND_TAU_S):
+    def __init__(self, gtfs: GTFS, incidents=None, residual=None, kf_q: float = 1e-6, trend_tau: float = TREND_TAU_S,
+                 keep_finished: bool = False):
         self.gtfs = gtfs
+        self.keep_finished = keep_finished  # evaluation keeps retired trip states for ground truth
+        self.finished: list[TripState] = []
         self.kf_q, self.trend_tau = kf_q, trend_tau
         self.incidents = incidents  # callable(now) -> list[dict(lat, lon, kind, start_ts, end_ts, id)]
         self.residual = residual    # callable(features ndarray) -> correction seconds
@@ -106,17 +110,22 @@ class Predictor:
 
     def _state(self, v: VehiclePos) -> TripState | None:
         st = self.trips.get(v.trip_id)
-        if st is not None:
+        if st is not None and (not v.start_date or st.start_date == v.start_date):
             return st
         if not v.start_date:
             return None
+        if st is not None:  # same trip_id on a new service day: retire yesterday's state
+            if self.keep_finished:
+                self.finished.append(st)
+            del self.trips[v.trip_id]
         sched = self.gtfs.schedule(v.trip_id)
         if sched is None or len(sched.stop_dist) < 2:
             return None
         origin = self._origin_for(v.start_date)
         dist = np.maximum.accumulate(sched.stop_dist.astype(float))
         times = np.maximum.accumulate(origin + sched.arr_sec.astype(float))
-        st = TripState(v.trip_id, v.vehicle, sched.route_id, sched, self.gtfs.shape(sched.shape_id), origin, dist, times)
+        st = TripState(v.trip_id, v.vehicle, sched.route_id, sched, self.gtfs.shape(sched.shape_id), origin, dist, times,
+                       start_date=v.start_date)
         self.trips[v.trip_id] = st
         return st
 

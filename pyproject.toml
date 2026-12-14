@@ -7,15 +7,19 @@ name = "ghostbus"
 version = "0.1.0"
 description = "Ghost-trip detection, incident-aware arrival prediction and a C++ time-series DB for King County Metro"
 requires-python = ">=3.10"
-dependencies = [
-  "numpy", "pandas", "requests", "protobuf", "gtfs-realtime-bindings", "scipy",
-  "opencv-python>=4.10,<5", "torch", "torchvision", "kafka-python", "psycopg[binary]",
-  "tensorflow", "jax", "optax", "mcp", "langgraph", "langchain-anthropic", "langchain-mcp-adapters",
-  "fastapi", "uvicorn", "onnx", "onnxruntime",
+dependencies = [  # core: archive, ingest, rider service, prediction (ONNX), ghost trips
+  "numpy", "pandas", "scipy", "requests", "protobuf>=7", "gtfs-realtime-bindings", "kafka-python",
+  "psycopg[binary]", "fastapi", "uvicorn", "onnxruntime", "pyarrow",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+vision = ["opencv-python>=4.10,<5", "torch", "torchvision"]          # camera incidents
+ml = ["tensorflow", "onnx", "tf2onnx", "xgboost", "shap", "scikit-learn", "jax", "optax"]
+agent = ["mcp", "langgraph", "anthropic", "httpx"]                      # MCP server + LangGraph agent
+analytics = ["duckdb", "geopandas", "shapely", "pyspark"]               # lake, PostGIS cross-checks, Spark
+rpc = ["grpcio", "grpcio-tools"]
+all = ["ghostbus[vision,ml,agent,analytics,rpc]"]
+dev = ["pytest", "ghostbus[all]"]
 
 [project.scripts]
 ghostbus = "ghostbus.cli:main"
