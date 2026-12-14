@@ -52,3 +52,13 @@ enable_testing()
 add_executable(ghostdb_tests tests/test_main.cpp)
 target_link_libraries(ghostdb_tests PRIVATE ghostdb_core)
 add_test(NAME ghostdb_tests COMMAND ghostdb_tests)
+
+# Same suite under GoogleTest (one TEST per area), when GoogleTest is installed.
+find_package(GTest QUIET)
+if(GTest_FOUND)
+  add_executable(ghostdb_gtest tests/test_main.cpp)
+  target_compile_definitions(ghostdb_gtest PRIVATE GHOSTDB_GTEST)
+  target_link_libraries(ghostdb_gtest PRIVATE ghostdb_core GTest::gtest_main)
+  include(GoogleTest)
+  gtest_discover_tests(ghostdb_gtest DISCOVERY_TIMEOUT 60)
+endif()

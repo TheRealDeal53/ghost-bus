@@ -153,3 +153,70 @@ def test_local_backend_tool_roundtrip():
     assert tool_msg["role"] == "tool" and tool_msg["tool_name"] == "find_stop"
     assert len(tool_msg["content"]) < 6100            # long results are trimmed for the small context
     assert seen[1]["messages"][-2]["tool_calls"]      # assistant tool call is echoed back
+
+
+def test_predictor_separates_service_days():
+    """The same trip_id runs every day: a new start_date must start a fresh trip state,
+    or yesterday's trajectory leaks into today's ground truth (a real bug, found on a
+    multi-day archive)."""
+    from types import SimpleNamespace
+
+    from ghostbus.predict import Predictor
+    from ghostbus.realtime import VehiclePos
+
+    sched = SimpleNamespace(stop_dist=np.array([0.0, 1000.0]), arr_sec=np.array([43200, 43500]), route_id="7",
+                            shape_id="s", stop_seq=np.array([1, 2]), stop_ids=np.array(["a", "b"]))
+    shape = Polyline(np.array([47.60, 47.609]), np.array([-122.30, -122.30]))
+    gtfs = SimpleNamespace(schedule=lambda tid: sched, shape=lambda sid: shape)
+    p = Predictor(gtfs, keep_finished=True)
+    p._origin_for = lambda d: {"20261201": 1_796_000_000, "20261202": 1_796_086_400}[d]
+
+    def vp(date, ts):
+        return VehiclePos(vehicle="v1", trip_id="T", route_id="7", start_date=date, direction=0, lat=47.6045,
+                          lon=-122.30, ts=ts, stop_seq=None, stop_id="", status=0, speed=None, bearing=None)
+
+    day1 = p.observe(vp("20261201", 1_796_043_300))
+    day2 = p.observe(vp("20261202", 1_796_129_700))
+    assert day1 is not day2 and day2.start_date == "20261202" and len(day2.traj) == 1
+    assert p.finished == [day1] and p.trips["T"] is day2
+
+
+def test_grpc_streams_query_results(tmp_path):
+    """Results streamed over gRPC in small batches equal a direct query."""
+    from ghostbus import grpc_server
+
+    db = GhostDB(str(tmp_path / "db"))
+    base = 1_796_000_000_000
+    db.append([{"ts_ms": base + i * 1000, "vehicle": f"v{i % 7}", "route": "R1" if i % 2 else "R2", "trip": "T1",
+                "lat": 47.6, "lon": -122.3, "speed": 5.0, "bearing": 90.0, "delay": i % 400, "stop_seq": 3}
+               for i in range(5000)])
+    db.close()
+    server, sdb, port = grpc_server.serve(str(tmp_path / "db"), port=0, block=False)
+    try:
+        sql = "SELECT route, count(*), max(delay) FROM positions WHERE delay > 100 GROUP BY route ORDER BY route"
+        cols, rows, stats = grpc_server.query(f"127.0.0.1:{port}", sql, batch_rows=1)
+        direct = sdb.query(sql)
+        assert cols == direct.columns and rows == [tuple(r) for r in direct.rows] and len(rows) == 2
+        assert stats["rows_scanned"] == 5000
+        all_cols, all_rows, _ = grpc_server.query(f"127.0.0.1:{port}", "SELECT ts, vehicle FROM positions", batch_rows=777)
+        assert len(all_rows) == 5000
+        with pytest.raises(Exception):
+            grpc_server.query(f"127.0.0.1:{port}", "SELECT nope FROM positions")
+    finally:
+        server.stop(0)
+        sdb.close()
+
+
+def test_feed_status_marks_stale():
+    from types import SimpleNamespace
+
+    from ghostbus.service import STALE_FEED_S, State
+
+    st = SimpleNamespace(pipeline=SimpleNamespace(last_header_ts=1000), source="live")
+    fresh = State.feed_status(st, wall=1000 + STALE_FEED_S - 1)
+    stale = State.feed_status(st, wall=1000 + STALE_FEED_S + 1)
+    assert not fresh["stale"] and stale["stale"] and stale["feed_age_s"] == STALE_FEED_S + 1
+    st.source = "replay"  # replays run on feed time, never "stale"
+    assert not State.feed_status(st, wall=10**10)["stale"]
+    st.pipeline.last_header_ts, st.source = 0, "live"
+    assert State.feed_status(st)["stale"]  # nothing received yet

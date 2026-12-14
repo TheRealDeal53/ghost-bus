@@ -1,0 +1,9 @@
+Collecting pyspark
+  Downloading pyspark-4.3.0.tar.gz (455.9 MB)
+ERROR: Could not install packages due to an OSError: [Errno 28] No space left on device
+
+     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸     404.2/455.9 MB 2.7 MB/s eta 0:00:19
+
+[notice] A new release of pip is available: 26.3 -> 26.3.1
+[notice] To update, run: /Users/pravanramvijayabarath/Ghost Bus/.venv/bin/python3.12 -m pip install --upgrade pip
+PIP_DONE

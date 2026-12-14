@@ -39,7 +39,8 @@ def incident_provider(store: Store):
 
 def replay(gtfs: GTFS, start=None, end=None, sample_every_s=60, residual=None, use_incidents=True, kf=None):
     inc_fn, inc_rows = incident_provider(Store())
-    pred = Predictor(gtfs, incidents=inc_fn if use_incidents else None, residual=residual, **(kf or {}))
+    pred = Predictor(gtfs, incidents=inc_fn if use_incidents else None, residual=residual, keep_finished=True,
+                     **(kf or {}))
     recs, feats = [], []
     last_sample = 0
     last_seen: dict[str, int] = {}
@@ -59,7 +60,7 @@ def replay(gtfs: GTFS, start=None, end=None, sample_every_s=60, residual=None, u
         last_sample = t
         for p in preds:
             st = pred.trips.get(p.trip_id)
-            if st is None or st.kf is None or t - st.last_ts > 180 or p.canceled:
+            if st is None or st.kf is None or t - st.last_ts > 180 or p.canceled or st.start_date != p.start_date:
                 continue
             full = pred.predict_state(st, t)
             if full is None:
@@ -72,36 +73,38 @@ def replay(gtfs: GTFS, start=None, end=None, sample_every_s=60, residual=None, u
                 # horizon cut on the *official* ETA so every predictor variant is scored on the same samples
                 if seq not in off or off[seq] - t > HORIZON_S:
                     continue
-                recs.append((p.trip_id, st.route_id, int(k), seq, t, off[seq], float(full["eta"][j]),
+                recs.append((p.trip_id, st.start_date, st.route_id, int(k), seq, t, off[seq], float(full["eta"][j]),
                              float(flat["eta"][j]), float(full["lateness"]), float(full["trend"]),
                              float(full["incident_s"][j]), float(full["model_s"][j])))
                 feats.append(X[j])
-    cols = ["trip", "route", "stop_idx", "stop_seq", "t0", "official", "ours", "ours_flat", "L0", "trend0", "incident_s", "model_s"]
+    cols = ["trip", "service_date", "route", "stop_idx", "stop_seq", "t0", "official", "ours", "ours_flat", "L0", "trend0", "incident_s", "model_s"]
     df = pd.DataFrame(recs, columns=cols)
     df_feats = np.array(feats, dtype=np.float32).reshape(len(feats), -1)
     # ground truth
-    truth = {(tid, k): a for tid, st in pred.trips.items() for k, a in actual_arrivals(st).items()}
-    lat_at = {}
-    for tid, st in pred.trips.items():
+    states = pred.finished + list(pred.trips.values())
+    truth, lat_at = {}, {}
+    for st in states:
         for k, a in actual_arrivals(st).items():
-            lat_at[(tid, k)] = a - float(st.stop_time[k])
-    df["actual"] = [truth.get((a, b), np.nan) for a, b in zip(df.trip, df.stop_idx)]
-    df["L_actual"] = [lat_at.get((a, b), np.nan) for a, b in zip(df.trip, df.stop_idx)]
+            truth[(st.trip_id, st.start_date, k)] = a
+            lat_at[(st.trip_id, st.start_date, k)] = a - float(st.stop_time[k])
+    keys = list(zip(df.trip, df.service_date, df.stop_idx))
+    df["actual"] = [truth.get(k, np.nan) for k in keys]
+    df["L_actual"] = [lat_at.get(k, np.nan) for k in keys]
     keep = df.actual.notna() & (df.actual >= df.t0)
     df, df_feats = df[keep].reset_index(drop=True), df_feats[keep.to_numpy()]
     # incident-affected: a camera incident on the trip's shape was active between t0 and arrival
     df["camera_incident"] = False
     if inc_rows and len(df):
         aff = set()
-        for tid, st in pred.trips.items():
+        for st in states:
             for inc in inc_rows:
                 along, off = st.shape.project(inc["lat"], inc["lon"])
                 if off < 60:
-                    aff.add((tid, inc["start_ts"], inc["end_ts"] or inc["start_ts"] + 600))
+                    aff.add((st.trip_id, st.start_date, inc["start_ts"], inc["end_ts"] or inc["start_ts"] + 600))
         if aff:
             m = np.zeros(len(df), bool)
-            for tid, s0, e0 in aff:
-                m |= (df.trip == tid).to_numpy() & (df.t0 <= e0).to_numpy() & (df.actual >= s0).to_numpy()
+            for tid, sd, s0, e0 in aff:
+                m |= ((df.trip == tid) & (df.service_date == sd)).to_numpy() & (df.t0 <= e0).to_numpy() & (df.actual >= s0).to_numpy()
             df["camera_incident"] = m
     # disruption-affected (outcome-based stratum): bus lost >= 2 min after t0
     df["disrupted"] = (df.L_actual - df.L0) >= 120
@@ -113,7 +116,7 @@ def metrics(df: pd.DataFrame) -> dict:
         if len(d) == 0:
             return {"n": 0}
         e = {k: (d[k] - d.actual).abs() for k in ("official", "ours", "ours_flat")}
-        out = {"n": int(len(d)), "trips": int(d.trip.nunique())}
+        out = {"n": int(len(d)), "trips": int(len(d[["trip", "service_date"]].drop_duplicates())) if "service_date" in d else int(d.trip.nunique())}
         for k, v in e.items():
             out[f"mae_{k}_s"] = round(float(v.mean()), 1)
             out[f"p50_{k}_s"] = round(float(v.median()), 1)

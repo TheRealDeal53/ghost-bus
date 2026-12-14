@@ -1,0 +1,8 @@
+.venv
+data
+engine/build*
+bench/positions.csv
+bench/gdb
+**/__pycache__
+.git
+*.log

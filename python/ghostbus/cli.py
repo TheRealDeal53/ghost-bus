@@ -15,6 +15,11 @@ COMMANDS = {
     "holding": ("ghostbus.holding", "bunching simulator + learned holding policy (JAX)"),
     "agent": ("ghostbus.agent", "ask the rider agent a question (Claude or free local model + MCP)"),
     "mcp": ("ghostbus.mcp_server", "run the MCP server (stdio)"),
+    "lake": ("ghostbus.lake", "export the raw archive to partitioned Parquet (data/lake)"),
+    "asof": ("ghostbus.asof", "replay a route as it was at a past time, from the raw archive"),
+    "geomatch": ("ghostbus.geomatch", "PostGIS map-matching with GeoPandas cross-checks"),
+    "gbm": ("ghostbus.gbm", "XGBoost arrival correction: rolling validation + SHAP"),
+    "grpc": ("ghostbus.grpc_server", "serve or query GhostDB over gRPC (streamed results)"),
 }
 
 

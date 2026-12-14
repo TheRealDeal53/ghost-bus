@@ -86,7 +86,9 @@ async function loadArrivals() {
         <div class="why">${esc(a.why || (a.live ? "" : "Not on the road yet"))}</div></div>
       <div class="mins">${mins}${a.likely_ghost ? "" : " min"}${off}</div></div>`;
   }).join("");
-  $("arrivals").innerHTML = `<p class="muted" style="margin:14px 0 0">${esc(d.stop)} · updated ${new Date(d.now * 1000).toLocaleTimeString()}</p>` + (rows || '<p class="muted">No arrivals in the next hour.</p>');
+  const stale = d.feed && d.feed.stale
+    ? `<p style="margin:14px 0 0;color:#b45309"><strong>Feed is stale</strong> (last update ${d.feed.feed_age_s == null ? "never" : Math.round(d.feed.feed_age_s / 60) + " min ago"}): these times may be out of date.</p>` : "";
+  $("arrivals").innerHTML = stale + `<p class="muted" style="margin:14px 0 0">${esc(d.stop)} · updated ${new Date(d.now * 1000).toLocaleTimeString()}</p>` + (rows || '<p class="muted">No arrivals in the next hour.</p>');
 }
 async function loadSide() {
   const g = await fetch("/ghosts").then(r => r.json());

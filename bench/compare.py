@@ -9,6 +9,7 @@ and is timed with JIT on and off; the faster of the two is reported.
 import argparse
 import json
 import os
+import math
 import statistics
 import subprocess
 import time
@@ -23,7 +24,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--csv", default=str(ROOT / "bench" / "positions.csv"))
 ap.add_argument("--gdb", default=str(ROOT / "bench" / "gdb"))
 ap.add_argument("--pg", default="host=localhost port=54329 user=ghost dbname=ghostbus")
-ap.add_argument("--runs", type=int, default=7)
+ap.add_argument("--runs", type=int, default=30)
 ap.add_argument("--skip-load", action="store_true")
 a = ap.parse_args()
 res = {"csv_bytes": os.path.getsize(a.csv)}
@@ -106,14 +107,16 @@ def strip_limit(sql):
     return re.sub(r"\s+ORDER BY .*$", "", sql)
 
 
-def median_time(fn, runs):
+def timings(fn, runs):
+    """1 warm-up, then `runs` timed executions; returns (p50, p95) in ms."""
     fn()
     ts = []
     for _ in range(runs):
         t = time.perf_counter()
         fn()
         ts.append((time.perf_counter() - t) * 1000)
-    return statistics.median(ts)
+    ts.sort()
+    return statistics.median(ts), ts[min(len(ts) - 1, math.ceil(0.95 * len(ts)) - 1)]
 
 
 res["queries"] = []
@@ -123,24 +126,30 @@ with psycopg.connect(a.pg, autocommit=True) as c:
         g_rows = norm(db.query(strip_limit(gq)).rows)
         p_rows = norm(c.execute(strip_limit(pq)).fetchall())
         same = g_rows == p_rows
-        g_ms = median_time(lambda: db.query(gq), a.runs)
-        p = {}
+        g_ms, g_p95 = timings(lambda: db.query(gq), a.runs)
+        p, p95 = {}, {}
         for jit in ("on", "off"):
             c.execute(f"SET jit = {jit}")
-            p[jit] = median_time(lambda: c.execute(pq).fetchall(), a.runs)
-        best = min(p.values())
+            p[jit], p95[jit] = timings(lambda: c.execute(pq).fetchall(), a.runs)
+        jit_best = min(p, key=p.get)   # PostgreSQL gets whichever JIT setting is faster
+        best, best_p95 = p[jit_best], p95[jit_best]
         plan = c.execute("EXPLAIN " + pq).fetchall()
         r = {"query": name, "ghostql": gq, "sql": pq, "results_match": same, "result_rows": len(g_rows),
              "ghostdb_ms": round(g_ms, 2), "postgres_ms": round(best, 2), "postgres_jit_on_ms": round(p["on"], 2),
              "postgres_jit_off_ms": round(p["off"], 2), "speedup": round(best / g_ms, 1),
+             "ghostdb_p95_ms": round(g_p95, 2), "postgres_p95_ms": round(best_p95, 2),
+             "p95_speedup": round(best_p95 / g_p95, 1), "postgres_jit": jit_best,
              "postgres_plan": " / ".join(x[0].strip() for x in plan[:3])}
         g_stats = db.query(gq).stats
         r["ghostdb_blocks_skipped"] = f"{g_stats['blocks_skipped']}/{g_stats['blocks_total']}"
         res["queries"].append(r)
-        print(f"{name:45s} match={same}  ghostdb {g_ms:8.2f} ms  postgres {best:9.2f} ms  x{best / g_ms:6.1f}  skipped {r['ghostdb_blocks_skipped']}")
+        print(f"{name:45s} match={same}  p50 {g_ms:8.2f} vs {best:9.2f} ms  p95 {g_p95:8.2f} vs {best_p95:9.2f} ms  x{best_p95 / g_p95:6.1f}  skipped {r['ghostdb_blocks_skipped']}")
 sp = [q["speedup"] for q in res["queries"]]
 res["geomean_speedup"] = round(statistics.geometric_mean(sp), 1)
 res["median_speedup"] = round(statistics.median(sp), 1)
+res["geomean_p95_speedup"] = round(statistics.geometric_mean([q["p95_speedup"] for q in res["queries"]]), 1)
+res["runs_per_query"] = a.runs
+res["ghostdb_threads"] = os.cpu_count()  # pool of cpu_count - 1 workers + the calling thread
 res["compression"] = {
     "vs_csv": round(res["csv_bytes"] / res["ghostdb_bytes_on_disk"], 1),
     "vs_fixed_width_binary": round(res["rows"] * 60 / res["ghostdb_bytes_on_disk"], 1),

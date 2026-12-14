@@ -37,6 +37,8 @@ from .store import Store
 
 log = logging.getLogger("ghostbus.service")
 
+STALE_FEED_S = 90  # feed header older than this (wall clock) = stale: say so instead of serving old ETAs
+
 
 class State:
     def __init__(self, db_path: str, model_path: str | None):
@@ -52,6 +54,7 @@ class State:
         self.pipeline = Pipeline(self.db, self.gtfs, self.store, predictor=self.predictor)
         self.explainer = Explainer(self.db, self.store, self.gtfs)
         self.lock = threading.RLock()
+        self.source = "live"
         self.snapshots = 0
         self.last_error = None
         self._expl_cache: dict[str, tuple[float, dict]] = {}
@@ -72,6 +75,15 @@ class State:
 
     def now(self) -> int:
         return int(self.pipeline.last_header_ts or time.time())
+
+    def feed_status(self, wall: float | None = None) -> dict:
+        """Live sources are judged against the wall clock; a replay runs on feed time."""
+        h = self.pipeline.last_header_ts
+        if self.source == "replay":
+            return {"source": "replay", "feed_time": h, "feed_age_s": 0, "stale": False}
+        age = None if not h else int((wall or time.time()) - h)
+        return {"source": self.source, "feed_time": h, "feed_age_s": age,
+                "stale": age is None or age > STALE_FEED_S}
 
 
 def ingest_loop(st: State, source: str, bootstrap: str, speed: float, stop: threading.Event):
@@ -116,7 +128,7 @@ def create_app(st: State) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"ok": True, "snapshots": st.snapshots, "feed_time": st.pipeline.last_header_ts, "error": st.last_error}
+        return {"ok": True, "snapshots": st.snapshots, "error": st.last_error, **st.feed_status()}
 
     @app.get("/stops")
     def stops(q: str, limit: int = 10):
@@ -128,6 +140,7 @@ def create_app(st: State) -> FastAPI:
     @app.get("/arrivals")
     def arrivals(stop_id: str, horizon_min: int = 60, limit: int = 15):
         now = st.now()
+        feed = st.feed_status()
         out = []
         with st.lock:
             ghosts = {g["trip_id"] for g in st.store.q("SELECT trip_id FROM ghosts WHERE kind='ghost'")}
@@ -154,7 +167,11 @@ def create_app(st: State) -> FastAPI:
             if a["live"] or a["likely_ghost"]:
                 a["why"] = st.explain(a["trip_id"], now).get("summary")
             a["minutes"] = round((a["eta"] - now) / 60, 1)
-        return {"stop_id": stop_id, "stop": str(st.gtfs.stops.stop_name.get(stop_id, "")), "now": now, "arrivals": out}
+            if feed["stale"]:
+                # never present old estimates as live: the feed stopped updating
+                a["stale"], a["source"] = True, "stale_feed"
+        return {"stop_id": stop_id, "stop": str(st.gtfs.stops.stop_name.get(stop_id, "")), "now": now,
+                "feed": feed, "arrivals": out}
 
     @app.get("/trips/{trip_id}")
     def trip(trip_id: str):
@@ -235,6 +252,7 @@ def main(argv=None) -> None:
     ap.add_argument("--port", type=int, default=8000)
     a = ap.parse_args(argv)
     st = State(a.db, a.model)
+    st.source = a.source
     stop = threading.Event()
     threading.Thread(target=ingest_loop, args=(st, a.source, a.bootstrap, a.speed, stop), daemon=True).start()
     try:

@@ -1,0 +1,10 @@
+ghostbus:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('GHOSTBUS_DUCKDB', '../data/dbt/ghostbus.duckdb') }}"
+      threads: 8
+      extensions: [icu]
+      settings:
+        TimeZone: America/Los_Angeles

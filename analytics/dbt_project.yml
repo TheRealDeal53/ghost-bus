@@ -1,0 +1,21 @@
+name: ghostbus
+version: "1.0.0"
+config-version: 2
+profile: ghostbus
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "../data/dbt/target"
+log-path: "../data/dbt/logs"
+vars:
+  lake: "{{ env_var('GHOSTBUS_LAKE', '../data/lake') }}"
+  grace_s: 600            # same constants as python/ghostbus/ghosts.py
+  confirm_after_end_s: 300
+  vehicle_active_s: 600
+  island_gap_s: 120       # a poll gap longer than this breaks an observation window
+  stale_feed_s: 90        # feed header older than this at receipt = stale snapshot
+models:
+  ghostbus:
+    staging: {+materialized: table}
+    intermediate: {+materialized: table}
+    marts: {+materialized: table}

@@ -1,0 +1,46 @@
+version: 2
+models:
+  - name: stg_positions
+    description: Deduplicated vehicle reports in event time.
+    columns:
+      - {name: vehicle, data_tests: [not_null]}
+      - {name: vehicle_ts, data_tests: [not_null]}
+      - {name: lat, data_tests: [not_null]}
+      - {name: lon, data_tests: [not_null]}
+      - name: trip_id
+        data_tests:
+          - relationships: {arguments: {to: ref('stg_trips'), field: trip_id}, config: {severity: warn}}
+  - name: stg_snapshots
+    columns:
+      - {name: receipt_ts, data_tests: [unique, not_null]}
+  - name: stg_trips
+    columns:
+      - {name: trip_id, data_tests: [unique, not_null]}
+      - {name: route_id, data_tests: [not_null]}
+  - name: int_trip_times
+    columns:
+      - {name: trip_id, data_tests: [unique, not_null, {relationships: {arguments: {to: ref('stg_trips'), field: trip_id}}}]}
+  - name: int_observation_windows
+    columns:
+      - {name: island, data_tests: [unique, not_null]}
+  - name: int_predicted_trips
+    columns:
+      - {name: trip_id, data_tests: [not_null, {relationships: {arguments: {to: ref('stg_trips'), field: trip_id}}}]}
+      - {name: sched_start, data_tests: [not_null]}
+  - name: fct_trip_outcomes
+    columns:
+      - {name: trip_key, data_tests: [unique, not_null]}
+      - {name: route_name, data_tests: [not_null]}
+      - name: outcome
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ran, late_appeared, announced_cancellation, late_start, untracked_vehicle,
+                         ghost, dropped_from_feed, unobservable]
+  - name: fct_daily_ghosts
+    columns:
+      - {name: service_date, data_tests: [unique, not_null]}
+  - name: fct_route_ghost_rank
+    columns:
+      - {name: route_name, data_tests: [unique, not_null]}
