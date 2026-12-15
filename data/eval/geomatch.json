@@ -1,0 +1,28 @@
+{
+ "positions": 647023,
+ "on_shape": 600787,
+ "snapped": 38502,
+ "rejected_off_route": 7734,
+ "backward_jumps": 14500,
+ "backward_fixed_by_window": 3368,
+ "off_p50_m": 0.9,
+ "off_p95_m": 37.2,
+ "off_shape_pct": 7.15,
+ "snapped_pct_of_all": 5.95,
+ "corrected_pct_of_off_shape": 83.3,
+ "backward_fixed_pct": 23.2,
+ "shapes": 422,
+ "thresholds_m": {
+  "snap": 20.0,
+  "reject": 150.0
+ },
+ "load_s": 7.6,
+ "match_s": 5.2,
+ "crosscheck": {
+  "sample": 50000,
+  "geopandas_vs_postgis_off_m_p99": 0.054,
+  "geopandas_vs_postgis_within_1m_pct": 100.0,
+  "online_vs_postgis_along_within_1pct_route_pct": 99.59,
+  "online_vs_postgis_along_median_m": 2.2
+ }
+}

@@ -1,0 +1,16 @@
+{
+ "threads": 6,
+ "on_cpu_s": 16.583,
+ "off_cpu_s": 0.668,
+ "off_cpu_share_pct": 3.9,
+ "switches_by_state": {
+  "32": 1,
+  "256": 1,
+  "16": 3,
+  "2": 56,
+  "1": 412,
+  "0": 8079
+ },
+ "page_faults": 36295,
+ "futex_calls": 1216
+}

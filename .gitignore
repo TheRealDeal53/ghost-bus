@@ -24,3 +24,9 @@ bench/gdb/
 .pip-install*.log
 .DS_Store
 bench/positions_parquet/
+!data/eval/geomatch.json
+!data/profile/
+data/profile/*
+!data/profile/offcpu.json
+!data/profile/perf_symbols.txt
+!data/profile/timings.json
