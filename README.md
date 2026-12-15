@@ -2,26 +2,28 @@
 
 **Is the bus the app shows actually coming?**
 
-Bus arrival predictions mostly extend a bus's current delay, so they react late to
-crashes and blocked lanes and keep showing "ghost" trips that never come. Ghost Bus
-stores King County Metro's live bus GPS in its own C++ time-series database, flags
-ghost trips, detects incidents on Seattle's public traffic cameras, and gives
-riders arrival predictions that explain the cause of each delay.
+Transit apps show arrival times from the agency's real-time feed, and some of those buses never
+come ("ghost trips"). Ghost Bus archives King County Metro's live bus feed, stores every position
+in its own C++ time-series database, finds the trips that were promised to riders but never ran,
+learns where the official arrival estimates go wrong, and explains each delay to riders.
 
 ```
- KCM GTFS-rt (30 s) ──► archiver ──► data/raw (replayable)
-        │
+ KCM GTFS-rt (30 s) ──► archiver ──► data/raw (raw snapshots: the source of truth, replayable)
+        │                                  │
+        │                                  ├──► Parquet lake ──► dbt + DuckDB (ghost trips, feed health)
+        │                                  │                 └─► PySpark roll-ups
+        │                                  ├──► PostGIS map-matching (GeoPandas/Shapely cross-check)
+        │                                  └──► replay ──► XGBoost correction of the official ETA (+ SHAP)
         └─► Kafka producer ──► kcm.vehicle_positions / kcm.trip_updates
                                    │
                                    ▼
-            rider service (FastAPI) ── pipeline: dedupe, derived speed, delay join
-               │   │                      ├──► GhostDB (C++20 columnar TSDB, C API)
-               │   │                      ├──► ghost-trip tracker (SQLite side-store)
-               │   │                      └──► Predictor: map-matching + Kalman lateness
-               │   │                                     + camera incidents + ONNX residual model
+            rider service (FastAPI) ── pipeline: dedupe, stale-feed check, delay join
+               │   │                      ├──► GhostDB (C++20 columnar TSDB · C API · gRPC)
+               │   │                      ├──► ghost-trip tracker
+               │   │                      └──► predictor: map-matching + Kalman lateness + incidents
                │   └── explanations (missing trip / blocked lane / congestion / bunching / late start)
                ▼
-   rider web page · JSON API ◄── MCP server ◄── LangGraph agent (Claude, or free local model via Ollama)
+   rider web page · JSON API ◄── MCP server ◄── LangGraph agent (Claude, or a free local model)
 
  SDOT cameras (2 min) ──► faces/plates blurred in memory ──► Faster R-CNN ──► incidents
  JAX bunching simulator ──► evolution-strategies holding policy
@@ -31,16 +33,17 @@ riders arrival predictions that explain the cause of each delay.
 
 | Claim | Number | Evidence |
 |---|---|---|
-| Columnar storage vs raw CSV | **9.8× smaller** (8.76 bytes/row) | `bench/results.json` |
-| Late-bus queries vs PostgreSQL 15 | **42× faster** (geo-mean of 7 queries, identical results) | `bench/results.json` |
-| Arrival error vs the official feed | **6.9 %** lower overall, **13.1 %** on trips through camera-detected congestion | `data/eval/held_out_metrics.json` |
+| Storage vs indexed PostgreSQL | **4.1 GB → 0.28 GB** for 30 M positions (14.8× smaller; 9.2× smaller than CSV) | `bench/results.json` |
+| Query latency vs indexed PostgreSQL 15 | **21× geometric-mean p95** over 7 queries, identical results; 803 ms → 2.6 ms p95 on distinct buses per route | `bench/results.json` |
+| Arrival error vs the official feed | **1.73 → 1.46 min** MAE at a 10-min horizon on 583 trips of an unseen later day (−15.7 %); better on 5/5 rolling folds | `data/eval/gbm_metrics.json` |
+| Ghost trips | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
+| Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 66k engine checks (codec fuzzing, crash recovery, differential queries), ASan clean | `engine/tests/test_main.cpp` |
+| Tests | 66,294 engine checks in 6 GoogleTest suites (Linux, Docker), ASan clean; 36 dbt data tests; 11 pytest | `engine/tests`, `analytics/`, `python/tests` |
 
 ## Demo in five minutes
 
-No accounts or API keys needed: transit data and cameras are public, and the agent can run on a
-free local model.
+No accounts or API keys: transit data and cameras are public, and the agent can run on a free local model.
 
 ```bash
 # 1. build and test the database engine (~1 min)
@@ -54,16 +57,14 @@ open http://127.0.0.1:8000
 # 3. query live bus positions in GhostQL through the running service
 curl -s -X POST localhost:8000/query -H 'content-type: application/json' \
   -d '{"sql":"SELECT route, count(*), avg(delay) FROM positions WHERE delay > 5m GROUP BY route ORDER BY avg(delay) DESC LIMIT 5"}'
-#    or, with the service stopped (one process owns the database), the interactive shell:
-#    engine/build/ghostdb_shell data/ghostdb      then   \ir SELECT count(*) FROM positions WHERE delay > 10m
 
-# 4. ask the agent (free local model; uses Claude instead if ANTHROPIC_API_KEY is set)
+# 4. see a route exactly as it was at a past moment (rebuilt from the raw archive)
+ghostbus asof --route 7 --at "2026-12-01 17:30"
+
+# 5. ask the agent (free local model; uses Claude instead if ANTHROPIC_API_KEY is set)
 ollama serve & ollama pull qwen2.5:7b
 ghostbus agent -v "When is the next bus at 3rd Ave & Pike St, and is it actually coming?"
 ```
-
-The agent's `-v` output shows each step: it calls the MCP tools (`find_stop`, then `arrivals`) and
-answers only from what they return.
 
 ```
   -> find_stop({"query": "3rd Ave & Pike St"})
@@ -73,66 +74,98 @@ answers only from what they return.
 - D Line - 14.8 min - About 10 min late. This trip started late, likely because the bus ran late on its previous trip.
 ```
 
-To rerun the benchmark against PostgreSQL: `python bench/make_dataset.py && python bench/compare.py`.
+## Results
 
-## Results (measured on this machine)
-
-All numbers below come from scripts in this repo; the files they write are listed so
-they can be re-run. Apple M-series laptop, 10 cores.
+Every number comes from a script in this repo; the file each one writes is listed. Hardware: Apple M4
+laptop, 10 cores (Linux numbers: the same machine's Docker VM, 6 cores).
 
 ### GhostDB vs PostgreSQL 15 — `bench/compare.py` → `bench/results.json`
 
-30 M rows: 133 real King County Metro snapshots (~1.1 h of every bus) replayed
-with time shifts to ~21.6 days. Same CSV loaded into both. PostgreSQL: `(route, ts)` and `(ts)`
-B-tree indexes, `VACUUM ANALYZE`, 8 parallel workers, best of JIT on/off. Every query's result
-is checked to be identical in both engines before timing (median of 7 warm runs, Python clients).
+30 M rows: 540,882 real King County Metro positions (Dec 1–2, 2026) replayed with time shifts to
+70 days. The same CSV is loaded into both. PostgreSQL gets `(route, ts)` and `(ts)` B-tree indexes,
+`VACUUM ANALYZE`, 8 parallel workers and whichever JIT setting is faster. Each query's result is
+checked identical in both engines before timing; 30 timed runs after a warm-up, through each engine's
+Python client.
 
-| Query | GhostDB ms | PostgreSQL ms | Speedup | Blocks skipped |
-|---|---|---|---|---|
-| late positions per route, last 2 h | 0.8 | 7.22 | 9.0× | 7236/7266 |
-| one route, last 24 h: avg/max delay | 0.75 | 36.64 | 49.1× | 7257/7266 |
-| worst routes by avg delay, all data | 45.04 | 3002.06 | 66.6× | 0/7266 |
-| buses >= 10 min late, last 15 min | 0.84 | 1.0 | 1.2× | 7263/7266 |
-| hourly delay profile, one route, all data | 3.74 | 286.3 | 76.5× | 7063/7266 |
-| distinct buses per route, last 24 h | 3.38 | 1906.09 | 563.8× | 6923/7266 |
-| count late positions, all data | 3.86 | 613.21 | 159.0× | 413/7266 |
+| Query | GhostDB p50 ms | PostgreSQL p50 ms | GhostDB p95 ms | PostgreSQL p95 ms | p95 speedup | Blocks skipped |
+|---|---|---|---|---|---|---|
+| late positions per route, last 2 h | 1.62 | 35.14 | 3.05 | 298.21 | 97.8× | 7228/7261 |
+| one route, last 24 h: avg/max delay | 1.31 | 6.56 | 22.43 | 25.25 | 1.1× | 7259/7261 |
+| worst routes by avg delay, all data | 283.32 | 1932.68 | 417.51 | 2959.73 | 7.1× | 0/7261 |
+| buses >= 10 min late, last 15 min | 1.79 | 2.25 | 2.74 | 3.78 | 1.4× | 7259/7261 |
+| hourly delay profile, one route, all data | 15.97 | 393.42 | 94.81 | 3547.7 | 37.4× | 7061/7261 |
+| distinct buses per route, last 24 h | 1.94 | 728.68 | 2.62 | 803.08 | 306.6× | 7146/7261 |
+| count late positions, all data | 5.17 | 546.1 | 7.1 | 1035.41 | 145.7× | 12/7261 |
 
-Geometric-mean speedup **42.3×**, median **66.6×**. The last-15-minutes query is a
-tie (both sub-millisecond, index vs zone map); `COUNT(DISTINCT)` is PostgreSQL's weakest case.
+Geometric-mean speedup **19.1× (p50), 21.0× (p95)**. The laptop was shared with other running
+projects, so variance between runs is large: three runs gave geometric-mean p95 speedups of 27.1×,
+21.0× and 26.4×. The table is the most conservative run; all three are in the results file. Small,
+recent, index-friendly queries are a tie (the zone maps and a B-tree both find a few blocks);
+full-history aggregates and `COUNT(DISTINCT)` are where the columnar layout wins.
 
-**Storage:** 8.76 bytes/row on disk — **9.8×** smaller than the CSV,
-6.8× smaller than fixed-width binary rows, 11.5× smaller than the PostgreSQL heap and
-**15.7×** smaller than PostgreSQL with its indexes. Load: 26.3 s vs
-20.4 s COPY + 51.6 s indexing.
+**Storage:** 9.3 bytes/row: 0.28 GB versus 4.13 GB for PostgreSQL with its indexes (14.8×), 10.8×
+smaller than the PostgreSQL heap, 9.2× smaller than the CSV. Load: 27 s versus 50 s COPY + 200 s indexing.
 
-### Engine internals — `bench/engine_modes.py` → `bench/engine_modes.json`
+### Where the time goes — `docker/profile.sh` (Linux, perf + bpftrace) → `data/profile/`
 
-| Mode | full group-by | 3-filter count | geo box | one-route hourly |
-|---|---|---|---|---|
-| 1 thread | 221.45 | 63.85 | 91.13 | 22.77 |
-| 10 threads | 43.95 | 11.01 | 13.62 | 3.12 |
-| 10 threads, SIMD off | 44.21 | 13.97 | 15.43 | 3.4 |
-| 10 threads, LLVM JIT | 42.37 | 12.48 | 14.13 | 3.43 |
+perf (on-CPU sampling) over the engine benchmark queries: 35 % in hash aggregation (`AggTable::group`
++ `update_agg`), 16 % decoding integer columns, 7 % decoding Gorilla floats, 10 % in malloc/free. An
+eBPF probe on `sched_switch` measures what sampling cannot see, time spent off the CPU: workers were
+blocked only **3.9 %** of the time, and 95 % of context switches were preemptions of runnable threads.
+The thread pool is compute-bound, not lock- or I/O-bound, so the on-CPU profile is the whole story.
 
-Thread pool: 5.0–7.3× from 1→10 threads. NEON filter kernels run 1.8–3.5× faster than
-scalar in isolation (`ghostdb_bench micro`) but only 1.1–1.3× end to end, because scans are decode-bound;
-for the same reason the LLVM fused-filter backend gives no measurable gain on these queries.
+Engine modes (`bench/engine_modes.py`): 5.0–7.3× from 1 → 10 threads. NEON filter kernels are
+1.8–3.5× faster than scalar in isolation but 1.1–1.3× end to end, and the LLVM fused-filter backend
+gives no measurable gain — both because scans are decode- and aggregation-bound, as the profile shows.
 
-### Arrival prediction vs the official feed — `ghostbus evaluate` → `data/eval/`
+### Arrival prediction vs the official feed — `ghostbus evaluate` + `ghostbus gbm` → `data/eval/`
 
-Ground truth = when the bus's map-matched GPS trajectory actually reaches the stop. Model trained
-on the first 70 % of the archive, scored on the last 36.0 min only:
+Ground truth is when the bus's map-matched GPS trajectory actually reaches the stop. The replay covers
+4.2 M predictions on 13,094 trips across three service days.
 
-| Trips | Official MAE | Ghost Bus MAE | Better |
+* **Kalman filter alone:** 6.3 % *worse* than the official feed (MAE 124.5 s vs 117.1 s). An earlier,
+  36-minute evaluation had suggested it was better; the larger sample says otherwise.
+* **XGBoost correction of the official ETA** (features: our GPS-tracked lateness, trend, speed and
+  uncertainty, the official ETA, distance and horizon to the stop, time of day, camera incidents):
+
+| Validation | Official MAE | Ghost Bus MAE | Better |
 |---|---|---|---|
-| all (803 trips, 174,834 predictions) | 97.5 s | 90.8 s | **6.9 %** |
-| passing an active camera incident (133 trips) | 115.9 s | 100.7 s | **13.1 %** |
-| disrupted (lost ≥ 2 min after prediction) | 214.1 s | 200.3 s | 6.5 % |
+| rolling origin, 5 folds, 10-min horizon (Dec 1–2) | 1.91 min | 1.71 min | 5 of 5 folds |
+| unseen later day (Dec 14), 10-min horizon, 583 trips | 1.73 min | 1.46 min | **15.7 %** |
+| unseen later day, all horizons ≤ 30 min, 741 trips | 1.62 min | 1.35 min | 17.2 % |
 
-### Ghost trips — `data/summary.json`
+Folds train only on earlier data with a 30-minute embargo, and no trip appears on both sides. SHAP on
+the largest 1 % of remaining errors (> 5.7 min): the strongest driver is disagreement between our
+GPS-tracked lateness and the official ETA (mean |SHAP| 84 s versus 16 s on typical predictions),
+followed by distance and horizon to the stop.
 
-In 1.1 h: **9 ghost trips on 4 routes** (6 confirmed: scheduled end passed
-with no bus), separate from 7 announced cancellations and 3 trips that turned up late.
+### Ghost trips — `analytics/` (dbt over DuckDB) → `data/dbt/ghostbus.duckdb`
+
+A trip counts as a ghost only if the official feed kept predicting it to riders past its start + 10 min,
+no vehicle ever reported on it, its assigned bus was not still on an earlier trip, and its whole
+scheduled window sits inside an unbroken stretch of fresh feed coverage (gaps-and-islands over the
+poll history). Without that last rule, our own collection gaps and stale feeds would look like
+missing buses.
+
+Over 19,252 predicted trips: **75 ghosts on 17 routes**, which is 1.9 % of the 3,867 trips that could
+be fully observed. Separately: 56 announced cancellations, 105 late appearances, and 6,641 trips
+excluded because coverage broke. The South Lake Union Streetcar accounts for 30 of the ghosts.
+
+Feed health: positions arrive a median 47 s (p95 66 s) after the bus reported them; 5.4 % of reports
+repeat across polls and are deduplicated; feeds are marked stale after 90 s.
+
+### Map-matching — `ghostbus geomatch` (PostGIS) → `data/eval/geomatch.json`
+
+647,023 deduplicated positions joined to their trip's shape in PostGIS (UTM 10N). 7.2 % lie more than
+20 m off the published shape; 83 % of those (within 150 m) are snapped onto it and the rest are rejected
+as off-route. GeoPandas/Shapely reproduce the PostGIS distances within 1 m for 100 % of a 50,000-position
+sample, and the online matcher used for live prediction agrees on position along the route within 1 %
+of route length for 99.6 %.
+
+### Roll-ups — `bench/rollup.py` → `bench/rollup.json`
+
+Route-by-hour reliability over the 30 M rows, on the same Parquet input, results checked identical:
+pandas 13.0 s, PySpark (10 cores) 5.2 s, DuckDB 0.23 s.
 
 ### Holding policy — `ghostbus holding --route 7` → `data/models/holding_results.json`
 
@@ -144,32 +177,31 @@ Simulator calibrated to Route 7 (70 stops, 240 s headway, 26 buses), 300 held-ou
 | headway rule (0.8 × target) | 230 s | 0.59 | 0.00 % | 9.5 s |
 | learned (ES) | 175 s | 0.20 | 0.02 % | 7.8 s |
 
-
 ## Components
 
 | Area | Where | What |
 |---|---|---|
-| Time-series DB | `engine/` | C++20 columnar store: route-partitioned 4096-row blocks sorted by (vehicle, ts); delta-of-delta timestamps, Gorilla XOR floats, adaptive FOR/RLE/delta integer codec; zone maps + bloom filters for block skipping; mmap'd immutable segments; WAL + MANIFEST commit for crash safety |
-| Query engine | `engine/src/{parser,planner,executor}.cpp` | GhostQL (SQL subset) → constant folding, dictionary resolution, interval/set predicate normalisation → block-parallel scan on a work-stealing thread pool with NEON/AVX2 filter kernels and hash aggregation |
-| LLVM backend | `engine/src/jit.cpp` | Optional: compiles a query's WHERE clause to LLVM IR, optimises with clang -O3, dlopens a fused filter kernel |
-| C API / client | `engine/include/ghostdb/ghostdb.h`, `python/ghostbus/db.py` | Stable C ABI; Python client over ctypes |
-| Ingest | `python/ghostbus/{archive,ingest,pipeline}.py` | 30 s polling, Kafka (KRaft) topics with raw protobuf, at-least-once consumer with idempotent dedupe |
-| Ghost trips | `python/ghostbus/ghosts.py` | Predicted-but-never-ran trips, separated from late starts and announced cancellations |
-| Map-matching | `python/ghostbus/geo.py`, `predict.py` | Windowed point-to-polyline projection (handles loops/out-and-back), off-route rejection |
-| Prediction | `python/ghostbus/predict.py` | Kalman filter on schedule-relative lateness and its trend, incident penalties, learned residual |
-| Forecaster | `python/ghostbus/forecast.py` | TensorFlow/Keras residual model, time-split training, ONNX export, onnxruntime inference |
-| Cameras | `python/ghostbus/{cameras,detect}.py` | SDOT catalog → corridor cameras; Haar face/plate blur before disk; torchvision Faster R-CNN; appearance-matched stationary tracking; learned lane/parking priors |
-| Explanations | `python/ghostbus/explain.py` | Ranked causes with evidence |
-| Agent | `python/ghostbus/{mcp_server,agent}.py` | MCP server over the rider API; LangGraph graph with two swappable model backends over the same MCP tools: Claude (`claude-opus-5-5`) or a free local model through Ollama (`qwen2.5:7b`) |
-| Holding RL | `python/ghostbus/holding.py` | JAX bunching simulator (jit + vmap), evolution-strategies policy search, GTFS-calibrated |
-| Evaluation | `python/ghostbus/evaluate.py` | Replays the archive; scores ours vs the official TripUpdates against GPS-derived ground truth |
+| Time-series DB | `engine/` | C++20 columnar store: route-partitioned 4096-row blocks sorted by (vehicle, ts); delta-of-delta timestamps, Gorilla XOR floats, adaptive FOR/RLE/delta integer codec; zone maps + bloom filters; mmap'd immutable segments; WAL + MANIFEST commit |
+| Query engine | `engine/src/{parser,planner,executor}.cpp` | GhostQL (SQL subset) → constant folding, dictionary resolution, predicate normalisation → block-parallel scan on a work-stealing pool with NEON/AVX2 kernels and hash aggregation |
+| LLVM backend | `engine/src/jit.cpp` | Optional: WHERE clause → LLVM IR → clang -O3 → dlopen'd fused filter kernel |
+| Interfaces | `engine/include/ghostdb/ghostdb.h`, `python/ghostbus/{db,grpc_server}.py`, `proto/` | C ABI; Python client over ctypes; gRPC service with streamed row batches |
+| Tests | `engine/tests/`, `analytics/tests/`, `python/tests/` | GoogleTest (codec fuzzing, crash recovery, differential queries), dbt data tests, pytest |
+| Ingest | `python/ghostbus/{archive,ingest,pipeline}.py` | 30 s polling, Kafka (KRaft) with raw protobuf, at-least-once consumer with idempotent dedupe |
+| Lake + warehouse | `python/ghostbus/lake.py`, `analytics/` | Archive → partitioned Parquet; dbt over DuckDB: staging, gaps-and-islands coverage, trip outcomes, ghost marts, feed health |
+| Geospatial | `python/ghostbus/{geo,geomatch}.py` | Online windowed map-matcher; PostGIS spatial joins and snapping, GeoPandas/Shapely cross-check |
+| Prediction | `python/ghostbus/{predict,gbm,forecast}.py` | Kalman lateness filter; XGBoost correction with rolling-origin validation and SHAP; TF/Keras residual exported to ONNX |
+| Reproducibility | `python/ghostbus/asof.py` | Rebuild any route as it was at a past time from the raw archive |
+| Cameras | `python/ghostbus/{cameras,detect}.py` | Haar face/plate blur before disk; torchvision Faster R-CNN; stationary-vehicle tracking |
+| Agent | `python/ghostbus/{mcp_server,agent}.py` | MCP server over the rider API; LangGraph graph on Claude or a local Ollama model |
+| Holding RL | `python/ghostbus/holding.py` | JAX bunching simulator (jit + vmap), evolution-strategies policy search |
+| Linux / ops | `Dockerfile`, `docker-compose.yml`, `docker/` | Engine build + tests on Linux, perf/bpftrace profiling image, slim serving image, Kafka + PostGIS stack |
 
 ## Setup
 
 ```bash
-brew install cmake kafka postgresql@15 ollama # macOS; Linux: your package manager
-ollama pull qwen2.5:7b                        # free local model for the agent (~4.7 GB)
-python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+brew install cmake kafka postgresql@15 ollama googletest   # macOS; Linux: your package manager
+python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # or just ".[vision]", ".[ml]", ".[analytics]", ...
+python3.12 -m venv .venv-dbt && .venv-dbt/bin/pip install dbt-duckdb   # dbt pins an older protobuf
 cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release && cmake --build engine/build -j
 python -c "from ghostbus.gtfs_static import GTFS; GTFS.download()"   # static schedule
 ```
@@ -177,11 +209,25 @@ python -c "from ghostbus.gtfs_static import GTFS; GTFS.download()"   # static sc
 Tests:
 
 ```bash
-engine/build/ghostdb_tests                       # codecs, SIMD, crash recovery, differential query tests
-.venv/bin/python -m pytest -q                    # Python side
+engine/build/ghostdb_tests && (cd engine/build && ctest)    # standalone + GoogleTest suites
+.venv/bin/python -m pytest -q
+docker build --target engine .                              # the same on Linux
 ```
 
-Sanitizers: `cmake -S engine -B engine/build-asan -DGHOSTDB_SANITIZE=ON && cmake --build engine/build-asan --target ghostdb_tests`.
+## Reproducing the results
+
+```bash
+ghostbus lake export                                         # raw archive → data/lake (Parquet)
+(cd analytics && ../.venv-dbt/bin/dbt build --profiles-dir .)  # ghost trips, feed health + 36 tests
+docker build -f docker/postgis.Dockerfile -t ghostbus-postgis docker
+docker run -d -p 54330:5432 -e POSTGRES_USER=ghost -e POSTGRES_PASSWORD=ghost -e POSTGRES_DB=ghostbus ghostbus-postgis
+ghostbus geomatch                                            # PostGIS map-matching
+ghostbus evaluate --save data/eval/full && ghostbus gbm      # replay + XGBoost/SHAP
+python bench/make_dataset.py && python bench/compare.py      # vs PostgreSQL (port 54329)
+python bench/rollup.py                                       # pandas vs PySpark vs DuckDB
+docker build --target profile -t ghostbus-profile .
+docker run --rm --privileged -v "$PWD/bench/gdb:/data/gdb:ro" -v "$PWD/data/profile:/out" ghostbus-profile
+```
 
 ## Running
 
@@ -191,24 +237,15 @@ open http://127.0.0.1:8000  # rider page
 scripts/stop_all.sh
 ```
 
-Individual pieces (`ghostbus <command> --help` for options):
+Individual pieces (`ghostbus <command> --help`):
 
 ```bash
-ghostbus archive                         # raw snapshots → data/raw
-ghostbus ingest produce [--replay]       # feed (or archive) → Kafka
-ghostbus ingest consume                  # Kafka → GhostDB (headless writer)
-ghostbus serve --source live|kafka|replay
-ghostbus detect --follow                 # camera incidents
-ghostbus evaluate [--tune]               # prediction accuracy vs the official feed
-ghostbus train-forecast                  # TF residual model → data/models/residual.onnx
-ghostbus holding --route 7               # bunching simulator + learned holding policy
-ghostbus agent "Why is the 7 late at Rainier & Henderson?"   # Claude if ANTHROPIC_API_KEY is set, else local
-ghostbus agent --backend local -v "any ghost trips right now?" # free: Ollama on this machine
-engine/build/ghostdb_shell data/ghostdb  # SQL shell (\help)
+ghostbus archive | ingest produce|consume|direct | serve --source live|kafka|replay
+ghostbus asof --route 7 --at "2026-12-01 17:30"
+ghostbus grpc serve --db data/ghostdb   /   ghostbus grpc query "SELECT count(*) FROM positions"
+ghostbus detect --follow | holding --route 7 | agent "..." | mcp
+engine/build/ghostdb_shell data/ghostdb   # SQL shell (\help); one process owns a database at a time
 ```
-
-Only one process may open a GhostDB directory for writing (the rider service or
-`ingest consume`, not both).
 
 ### GhostQL
 
@@ -217,35 +254,28 @@ EXPLAIN SELECT route, count(*), avg(delay), count_distinct(vehicle)
 FROM positions
 WHERE ts > now() - 2h AND delay > 5m AND route IN ('100001', '102615')
 GROUP BY route ORDER BY avg(delay) DESC LIMIT 10;
-
-SELECT bucket(ts, 15m) AS t, avg(delay) FROM positions WHERE route = '100001' GROUP BY t ORDER BY t;
 ```
 
-Table `positions(ts, vehicle, route, trip, lat, lon, speed, bearing, delay, stop_seq)`;
-`ts` in epoch ms, `delay` in seconds (durations such as `5m` are accepted), string
-columns are GTFS ids. Filters are conjunctive (`AND`), with `=, !=, <, <=, >, >=,
-BETWEEN, IN, NOT IN`.
+Table `positions(ts, vehicle, route, trip, lat, lon, speed, bearing, delay, stop_seq)`; `ts` in epoch
+ms, `delay` in seconds (durations such as `5m` are accepted). Filters are conjunctive, with
+`=, !=, <, <=, >, >=, BETWEEN, IN, NOT IN`.
 
 ## Data and privacy
 
 * Transit data: King County Metro public GTFS and GTFS-realtime feeds (no key).
-* Cameras: Seattle DOT public traffic-camera snapshots. Faces and licence plates are
-  blurred in memory before an image is written; incident evidence images also blur
-  detected people. Raw camera images are never stored.
-* The agent sends only the rider's question and tool results to the Claude API.
+* Cameras: Seattle DOT public snapshots. Faces and licence plates are blurred in memory before an
+  image is written; raw camera images are never stored.
+* The agent sends only the rider's question and tool results to the model (none leave the machine
+  with the local model).
 
 ## Known limitations
 
-* **Short archive.** Prediction, ghost and incident numbers come from ~1.1 h of one weekday
-  midday. Run the collectors for a few days and `scripts/remeasure.sh` to firm them up; time-of-day
-  model features stay masked until the archive spans 2 days.
-* **Camera incidents** so far are all `congestion`; stalled-vehicle reports need ~50 min of per-camera
-  warm-up (lane and parking priors) and none had been confirmed at measurement time. `blocked_bus_lane`
-  needs per-camera bus-lane polygons in `config/bus_lanes.json` (none are defined yet).
-* **Benchmark scale** comes from time-shifting real traces, so route/vehicle ids repeat across copies.
-* **Holding policy** runs in simulation only; rider demand is assumed (KCM does not publish boardings).
-* **Agent:** the Claude backend needs `ANTHROPIC_API_KEY`. Without one the agent runs for free on a local
-  Ollama model (`ollama serve`, `ollama pull qwen2.5:7b`), which is slower and less careful than Claude;
-  `ghostbus agent --offline` exercises the same MCP tools with no model at all.
-* Not built: the optional add-ons (Flink, Airflow, Spark/Hive, dbt, CUDA kernels, Rust client, three.js
-  map, rerouting, Docker/Kubernetes).
+* **Archive coverage.** About 14 hours of feed on Dec 1–2 (with gaps while the laptop slept) plus
+  Dec 14 onward. Ghost trips are reported over fully observed trips only, not as a per-day rate.
+* **Benchmark scale** comes from time-shifting real traces, so ids repeat across copies; timings were
+  taken on a shared laptop (see the variance note above).
+* **Camera incidents** so far are all congestion, and none occurred on the held-out day, so the
+  incident-specific accuracy claim from the earlier short evaluation has been withdrawn.
+* **AVX2** kernels are compiled and tested only where x86 hardware is available; measured numbers are NEON.
+* **Holding policy** runs in simulation only; rider demand is assumed.
+* Not built: AWS (S3/Athena/Glue), Superset dashboard, Flink/Airflow, Kubernetes.

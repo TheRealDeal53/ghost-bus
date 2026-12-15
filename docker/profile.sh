@@ -48,14 +48,13 @@ tracepoint:sched:sched_switch /args->next_comm == "ghostdb_bench"/ {
   @on_start[args->next_pid] = nsecs;
   if (@off_start[args->next_pid]) { @off_ns[args->next_pid] += nsecs - @off_start[args->next_pid]; }
 }
-tracepoint:exceptions:page_fault_user /comm == "ghostdb_bench"/ { @page_faults = count(); }
+software:page-faults:1 /comm == "ghostdb_bench"/ { @page_faults = count(); }
 tracepoint:syscalls:sys_enter_futex /comm == "ghostdb_bench"/ { @futex_calls = count(); }
+interval:s:1 /0/ {}
 END { clear(@on_start); clear(@off_start); }
 EOF
-$BENCH queries /tmp/gdb $Q $RUNS > /dev/null &
-PID=$!
-timeout 600 bpftrace -p $PID /tmp/offcpu.bt > "$OUT/offcpu_raw.txt" 2>&1 || true
-wait $PID || true
+# -c: bpftrace starts the benchmark itself once its probes are attached, so nothing is missed
+timeout 900 bpftrace -c "$BENCH queries /tmp/gdb $Q $RUNS" /tmp/offcpu.bt > "$OUT/offcpu_raw.txt" 2>&1 || true
 cat "$OUT/offcpu_raw.txt" >> "$OUT/profile.txt"
 python3 - "$OUT/offcpu_raw.txt" "$OUT/offcpu.json" <<'EOF'
 import json, re, sys

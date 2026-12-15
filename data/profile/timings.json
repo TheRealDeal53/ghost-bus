@@ -1,0 +1,6 @@
+{"engine":"ghostdb","threads":6,"jit":false,"simd":"neon","rows":30000000,"queries":[
+ {"sql":"SELECT route, avg(delay) AS d FROM positions GROUP BY route ORDER BY d DESC LIMIT 10","median_ms":110.431,"rows_out":10,"blocks_total":7261,"blocks_skipped":0,"rows_scanned":30000000,"rows_matched":30000000},
+ {"sql":"SELECT count(*) FROM positions WHERE delay > 300 AND speed < 2 AND stop_seq >= 5","median_ms":27.0557,"rows_out":1,"blocks_total":7261,"blocks_skipped":15,"rows_scanned":29938560,"rows_matched":1134842},
+ {"sql":"SELECT count(*), avg(speed) FROM positions WHERE lat BETWEEN 47.59 AND 47.62 AND lon BETWEEN -122.35 AND -122.32 AND delay > 120","median_ms":26.0563,"rows_out":1,"blocks_total":7261,"blocks_skipped":3810,"rows_scanned":14394240,"rows_matched":1891691},
+ {"sql":"SELECT bucket(ts, 1h) AS h, avg(delay) FROM positions WHERE route = '102615' GROUP BY h ORDER BY h","median_ms":4.15333,"rows_out":1446,"blocks_total":7261,"blocks_skipped":7068,"rows_scanned":792339,"rows_matched":792339}
+]}

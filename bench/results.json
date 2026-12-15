@@ -160,67 +160,131 @@
  "pg_copy_s": 49.6,
  "pg_index_s": 200.2,
  "pg_vacuum_analyze_s": 24.4,
- "note": "Timed on a shared 10-core Apple M4 laptop while another project's containers were running; run-to-run variance is large. 'other_run' is a full earlier run (load + timing) for comparison.",
- "other_run": {
-  "geomean_speedup": 28.1,
-  "geomean_p95_speedup": 27.1,
-  "queries": [
-   {
-    "query": "late positions per route, last 2 h",
-    "ghostdb_ms": 3.68,
-    "postgres_ms": 37.16,
-    "ghostdb_p95_ms": 6.72,
-    "postgres_p95_ms": 66.14,
-    "p95_speedup": 9.8
-   },
-   {
-    "query": "one route, last 24 h: avg/max delay",
-    "ghostdb_ms": 2.0,
-    "postgres_ms": 9.32,
-    "ghostdb_p95_ms": 3.78,
-    "postgres_p95_ms": 12.15,
-    "p95_speedup": 3.2
-   },
-   {
-    "query": "worst routes by avg delay, all data",
-    "ghostdb_ms": 160.09,
-    "postgres_ms": 4712.6,
-    "ghostdb_p95_ms": 349.46,
-    "postgres_p95_ms": 6952.96,
-    "p95_speedup": 19.9
-   },
-   {
-    "query": "buses >= 10 min late, last 15 min",
-    "ghostdb_ms": 1.16,
-    "postgres_ms": 1.37,
-    "ghostdb_p95_ms": 2.45,
-    "postgres_p95_ms": 2.15,
-    "p95_speedup": 0.9
-   },
-   {
-    "query": "hourly delay profile, one route, all data",
-    "ghostdb_ms": 6.68,
-    "postgres_ms": 572.06,
-    "ghostdb_p95_ms": 9.29,
-    "postgres_p95_ms": 1610.61,
-    "p95_speedup": 173.5
-   },
-   {
-    "query": "distinct buses per route, last 24 h",
-    "ghostdb_ms": 2.33,
-    "postgres_ms": 779.07,
-    "ghostdb_p95_ms": 3.67,
-    "postgres_p95_ms": 985.17,
-    "p95_speedup": 268.6
-   },
-   {
-    "query": "count late positions, all data",
-    "ghostdb_ms": 8.17,
-    "postgres_ms": 2328.31,
-    "ghostdb_p95_ms": 12.72,
-    "postgres_p95_ms": 5202.16,
-    "p95_speedup": 408.9
-   }
-  ]
- }
+ "note": "Timed on a shared 10-core Apple M4 laptop while other projects were running, so run-to-run variance is large. The main numbers are the most conservative of three runs (geomean p95 speedup 27.1x, 21.0x, 26.4x); all three are kept.",
+ "other_runs": [
+  {
+   "geomean_speedup": 28.1,
+   "geomean_p95_speedup": 27.1,
+   "queries": [
+    {
+     "query": "late positions per route, last 2 h",
+     "ghostdb_ms": 3.68,
+     "postgres_ms": 37.16,
+     "ghostdb_p95_ms": 6.72,
+     "postgres_p95_ms": 66.14,
+     "p95_speedup": 9.8
+    },
+    {
+     "query": "one route, last 24 h: avg/max delay",
+     "ghostdb_ms": 2.0,
+     "postgres_ms": 9.32,
+     "ghostdb_p95_ms": 3.78,
+     "postgres_p95_ms": 12.15,
+     "p95_speedup": 3.2
+    },
+    {
+     "query": "worst routes by avg delay, all data",
+     "ghostdb_ms": 160.09,
+     "postgres_ms": 4712.6,
+     "ghostdb_p95_ms": 349.46,
+     "postgres_p95_ms": 6952.96,
+     "p95_speedup": 19.9
+    },
+    {
+     "query": "buses >= 10 min late, last 15 min",
+     "ghostdb_ms": 1.16,
+     "postgres_ms": 1.37,
+     "ghostdb_p95_ms": 2.45,
+     "postgres_p95_ms": 2.15,
+     "p95_speedup": 0.9
+    },
+    {
+     "query": "hourly delay profile, one route, all data",
+     "ghostdb_ms": 6.68,
+     "postgres_ms": 572.06,
+     "ghostdb_p95_ms": 9.29,
+     "postgres_p95_ms": 1610.61,
+     "p95_speedup": 173.5
+    },
+    {
+     "query": "distinct buses per route, last 24 h",
+     "ghostdb_ms": 2.33,
+     "postgres_ms": 779.07,
+     "ghostdb_p95_ms": 3.67,
+     "postgres_p95_ms": 985.17,
+     "p95_speedup": 268.6
+    },
+    {
+     "query": "count late positions, all data",
+     "ghostdb_ms": 8.17,
+     "postgres_ms": 2328.31,
+     "ghostdb_p95_ms": 12.72,
+     "postgres_p95_ms": 5202.16,
+     "p95_speedup": 408.9
+    }
+   ]
+  },
+  {
+   "geomean_speedup": 25.6,
+   "geomean_p95_speedup": 26.4,
+   "queries": [
+    {
+     "query": "late positions per route, last 2 h",
+     "ghostdb_ms": 1.22,
+     "postgres_ms": 42.08,
+     "ghostdb_p95_ms": 1.81,
+     "postgres_p95_ms": 194.57,
+     "p95_speedup": 107.3
+    },
+    {
+     "query": "one route, last 24 h: avg/max delay",
+     "ghostdb_ms": 1.06,
+     "postgres_ms": 6.21,
+     "ghostdb_p95_ms": 2.69,
+     "postgres_p95_ms": 120.78,
+     "p95_speedup": 45.0
+    },
+    {
+     "query": "worst routes by avg delay, all data",
+     "ghostdb_ms": 262.22,
+     "postgres_ms": 1931.47,
+     "ghostdb_p95_ms": 547.32,
+     "postgres_p95_ms": 3641.03,
+     "p95_speedup": 6.7
+    },
+    {
+     "query": "buses >= 10 min late, last 15 min",
+     "ghostdb_ms": 0.68,
+     "postgres_ms": 0.66,
+     "ghostdb_p95_ms": 1.06,
+     "postgres_p95_ms": 0.68,
+     "p95_speedup": 0.6
+    },
+    {
+     "query": "hourly delay profile, one route, all data",
+     "ghostdb_ms": 10.12,
+     "postgres_ms": 1662.89,
+     "ghostdb_p95_ms": 46.75,
+     "postgres_p95_ms": 2648.9,
+     "p95_speedup": 56.7
+    },
+    {
+     "query": "distinct buses per route, last 24 h",
+     "ghostdb_ms": 3.27,
+     "postgres_ms": 2917.65,
+     "ghostdb_p95_ms": 6.16,
+     "postgres_p95_ms": 4295.36,
+     "p95_speedup": 696.9
+    },
+    {
+     "query": "count late positions, all data",
+     "ghostdb_ms": 8.79,
+     "postgres_ms": 290.33,
+     "ghostdb_p95_ms": 58.97,
+     "postgres_p95_ms": 689.49,
+     "p95_speedup": 11.7
+    }
+   ]
+  }
+ ]
 }
