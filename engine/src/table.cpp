@@ -192,7 +192,12 @@ void Table::open_locked() {
       std::istringstream ls(line);
       std::string key;
       ls >> key;
-      if (key == "segments") { uint32_t id; while (ls >> id) segs.push_back(id); }
+      if (key == "segments") {
+        uint32_t id;
+        while (ls >> id) segs.push_back(id);
+        // never open a partial table silently: an unparsed id means a corrupt MANIFEST (or broken iostreams)
+        if (!ls.eof()) throw std::runtime_error("corrupt MANIFEST in " + dir_ + ": " + line);
+      }
       else if (key == "wal") ls >> wal_id;
     }
   }

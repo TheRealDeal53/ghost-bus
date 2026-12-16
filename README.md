@@ -2,6 +2,10 @@
 
 **Is the bus the app shows actually coming?**
 
+**Live demo: [ghost-bus-one.vercel.app](https://ghost-bus-one.vercel.app)**: likely ghost trips on King County
+Metro right now, a stop lookup that marks which arrivals have a real bus behind them, a fleet map, and a
+console that runs GhostQL with the C++ engine inside the serverless function.
+
 Transit apps show arrival times from the agency's real-time feed, and some of those buses never
 come ("ghost trips"). Ghost Bus archives King County Metro's live bus feed, stores every position
 in its own C++ time-series database, finds the trips that were promised to riders but never ran,
@@ -176,6 +180,30 @@ Simulator calibrated to Route 7 (70 stops, 240 s headway, 26 buses), 300 held-ou
 | no holding | 370 s | 0.89 | 31.7 % | 0 s |
 | headway rule (0.8 × target) | 230 s | 0.59 | 0.00 % | 9.5 s |
 | learned (ES) | 175 s | 0.20 | 0.02 % | 7.8 s |
+
+## Live deployment (Vercel)
+
+`deploy/vercel/` is the public web app: one static page plus a FastAPI function on Vercel's Python runtime.
+
+* **Live endpoints** (`/api/summary`, `/api/ghosts`, `/api/late`, `/api/arrivals`, `/api/stops`) read KCM's
+  GTFS-realtime feeds on demand and classify every trip the official feed is predicting: tracked, upcoming,
+  late start (its bus is still on an earlier trip), canceled, or **likely ghost** (past start + 10 min, still
+  predicted to riders, no bus reporting on it, its assigned bus not running anything else). The feed is cached
+  for 20 s per instance and at the CDN, so traffic never multiplies requests to the agency. The live rule is
+  looser than the batch study, which also requires the trip to have been watched from before its start.
+* **`/api/query`** runs GhostQL (SELECT and EXPLAIN only) over an archived snapshot with `libghostdb.so`,
+  built for Amazon Linux 2023 by `deploy/build_engine_linux.sh`, which runs all 66,294 engine checks first.
+
+```bash
+python deploy/prepare.py          # schedule, DB snapshot, results.json, vendored client
+deploy/build_engine_linux.sh      # x86_64 engine in Docker; tests must pass
+cd deploy/vercel && vercel deploy --prod
+```
+
+Found while deploying: linking libstdc++ statically into the engine without hiding its symbols let them bind
+to another C++ runtime loaded in the Python process. `istream >> uint32_t` then failed silently, so the
+engine read no segment ids from MANIFEST and served only the WAL (213K of 541K rows). The build now uses
+`-Wl,--exclude-libs,ALL`, and the engine refuses to open a table whose MANIFEST does not parse.
 
 ## Components
 
