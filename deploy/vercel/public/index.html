@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Bus — is your bus actually coming?</title>
+<meta name="description" content="Live King County Metro tracker that flags 'ghost' buses: trips your transit app shows that no bus is actually running. Built on a C++20 time-series database.">
+<meta property="og:title" content="Ghost Bus — is your bus actually coming?">
+<meta property="og:description" content="Live ghost-bus detection on King County Metro, plus a C++ time-series engine you can query in the browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23121419'/><path d='M9 23V12a7 7 0 0 1 14 0v11l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z' fill='%23f2efe8'/><circle cx='13.5' cy='13' r='1.6' fill='%23121419'/><circle cx='18.5' cy='13' r='1.6' fill='%23121419'/></svg>">
+<style>
+  :root {
+    --bg: #f5f3ef; --surface: #fff; --ink: #15171c; --muted: #5b6070; --faint: #8c91a0; --line: #e3dfd7;
+    --accent: #c2410c; --ok: #15803d; --warn: #b45309; --ghost: #7c3aed; --chip: #efebe4;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111318; --surface: #191c22; --ink: #ecebe7; --muted: #a5abb8; --faint: #7a8090; --line: #2a2e37;
+            --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --ghost: #a78bfa; --chip: #232730; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--sans); }
+  a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--line); }
+  a:hover { text-decoration-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 20px 0; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+  .brand svg { width: 28px; height: 28px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); padding: 6px 12px;
+          border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .dot.live { background: var(--ok); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); animation: pulse 2s infinite; }
+  .dot.stale { background: var(--warn); }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+  @media (prefers-reduced-motion: reduce) { .dot.live { animation: none; } }
+  .gh { font-size: 13px; color: var(--muted); }
+
+  .intro { padding: 28px 0 24px; max-width: 760px; }
+  h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.08; letter-spacing: -.025em; margin: 0 0 12px; }
+  h1 em { font-style: normal; color: var(--ghost); }
+  .intro p { color: var(--muted); font-size: 16.5px; margin: 0; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 8px 0 20px; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .stat .n { font-size: 30px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .stat .l { color: var(--muted); font-size: 13px; }
+  .stat.ghost .n { color: var(--ghost); }
+
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; min-width: 0; }
+  .card h2 { font-size: 15px; margin: 0 0 4px; letter-spacing: -.005em; }
+  .card .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  canvas#map { width: 100%; height: 420px; display: block; border-radius: 10px; background: color-mix(in srgb, var(--bg) 70%, var(--surface)); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+
+  .search { position: relative; }
+  input, textarea { width: 100%; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+                    border-radius: 10px; padding: 10px 12px; }
+  textarea { font: 13px/1.5 var(--mono); min-height: 74px; resize: vertical; }
+  .results { margin-top: 6px; display: grid; gap: 2px; }
+  .results button { text-align: left; font: inherit; background: none; border: 0; padding: 7px 8px; border-radius: 8px; cursor: pointer; color: var(--ink); }
+  .results button:hover, .results button:focus-visible { background: var(--chip); }
+  .results small { color: var(--faint); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-size: 12px; color: var(--faint); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .route { font-weight: 700; white-space: nowrap; }
+  .hs { color: var(--muted); font-size: 13px; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .b-tracked { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .b-ghost { background: color-mix(in srgb, var(--ghost) 16%, transparent); color: var(--ghost); }
+  .b-upcoming { background: var(--chip); color: var(--muted); }
+  .b-late { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .b-canceled { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+  .scroll { max-height: 360px; overflow: auto; }
+  .muted { color: var(--muted); }
+  .empty { color: var(--faint); padding: 10px 0; }
+
+  section.block { margin-top: 36px; }
+  section.block > h2 { font-size: 22px; letter-spacing: -.015em; margin: 0 0 4px; }
+  section.block > p.sub { color: var(--muted); margin: 0 0 16px; max-width: 760px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .examples button, .run { font: 500 12.5px var(--sans); border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+                           border-radius: 999px; padding: 6px 11px; cursor: pointer; }
+  .examples button:hover { border-color: var(--ink); }
+  .run { background: var(--ink); color: var(--bg); border-color: var(--ink); padding: 8px 16px; font-size: 13.5px; }
+  .qstats { font: 12.5px var(--mono); color: var(--muted); margin: 10px 0; }
+  .qstats b { color: var(--ink); }
+  pre.plan { font: 12.5px/1.5 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; white-space: pre-wrap; margin: 0; }
+  .err { color: var(--accent); font-size: 13.5px; }
+
+  .findings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .finding { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .finding .n { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+  .finding p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+  footer { padding: 40px 0 56px; color: var(--faint); font-size: 13px; }
+  footer p { margin: 0 0 6px; }
+
+  @media (max-width: 900px) {
+    .grid { grid-template-columns: 1fr; }
+    .findings { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 560px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .findings { grid-template-columns: 1fr; }
+    canvas#map { height: 320px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 23V12a7 7 0 0 1 14 0v11l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z" fill="var(--bg)"/><circle cx="13.5" cy="13" r="1.6" fill="currentColor"/><circle cx="18.5" cy="13" r="1.6" fill="currentColor"/></svg>
+    Ghost Bus
+  </div>
+  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <span class="pill" id="feed"><span class="dot"></span><span>connecting to the live feed…</span></span>
+    <a class="gh" href="https://github.com/TheRealDeal53/ghost-bus">Source on GitHub ↗</a>
+  </div>
+</header>
+
+<div class="intro">
+  <h1>Is your bus <em>actually</em> coming?</h1>
+  <p>Transit apps show arrival times for trips that no bus is running. Ghost Bus reads King County Metro's live
+    feed and checks every predicted trip against the GPS of the fleet, flagging the <b>likely ghosts</b>: trips
+    still being promised to riders more than 10 minutes after they should have started, with no bus on them.</p>
+</div>
+
+<div class="stats" aria-live="polite">
+  <div class="stat"><div class="n" id="s-buses">–</div><div class="l">buses reporting GPS</div></div>
+  <div class="stat"><div class="n" id="s-trips">–</div><div class="l">trips predicted to riders</div></div>
+  <div class="stat ghost"><div class="n" id="s-ghosts">–</div><div class="l">likely ghosts right now</div></div>
+  <div class="stat"><div class="n" id="s-late">–</div><div class="l">buses 10+ min late</div></div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>The fleet right now</h2>
+    <p class="sub">Every bus reporting GPS, coloured by how late it is.</p>
+    <canvas id="map" role="img" aria-label="Map of King County Metro buses coloured by delay"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--ok)"></i>on time / early</span>
+      <span><i style="background:var(--warn)"></i>5–10 min late</span>
+      <span><i style="background:var(--accent)"></i>10+ min late</span>
+      <span><i style="background:var(--faint)"></i>no delay info</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Check your stop</h2>
+    <p class="sub">See which arrivals have a real bus behind them.</p>
+    <div class="search">
+      <input id="q" placeholder="Search a stop, e.g. 3rd Ave & Pike St" autocomplete="off" aria-label="Search for a stop">
+      <div class="results" id="results"></div>
+    </div>
+    <div id="arrivals" class="scroll" style="margin-top:10px"><p class="empty">Pick a stop to see its next arrivals.</p></div>
+  </div>
+</div>
+
+<div class="grid" style="margin-top:16px">
+  <div class="card">
+    <h2>Likely ghost trips right now</h2>
+    <p class="sub">Predicted to riders, past start + 10 min, no bus reporting on the trip, assigned bus not busy elsewhere.</p>
+    <div id="ghosts" class="scroll"><p class="empty">Loading…</p></div>
+  </div>
+  <div class="card">
+    <h2>Most delayed buses</h2>
+    <p class="sub">Buses reporting GPS, by their trip's current delay.</p>
+    <div id="late" class="scroll"><p class="empty">Loading…</p></div>
+  </div>
+</div>
+
+<section class="block" id="query">
+  <h2>Query the archive with the C++ engine</h2>
+  <p class="sub">Ghost Bus stores bus positions in <b>GhostDB</b>, a columnar time-series database written from scratch in
+    C++20 (delta-of-delta and Gorilla compression, min/max zone maps, a work-stealing thread pool). The engine runs inside
+    this page's serverless function over <span id="arch">archived real positions</span>. Try a query:</p>
+  <div class="card">
+    <textarea id="sql" spellcheck="false" aria-label="GhostQL query">SELECT route, count(*), avg(delay) FROM positions WHERE delay > 5m GROUP BY route ORDER BY avg(delay) DESC LIMIT 10</textarea>
+    <div class="examples" id="examples"></div>
+    <button class="run" id="run">Run query</button>
+    <div id="qout"></div>
+  </div>
+</section>
+
+<section class="block">
+  <h2>What the full project measured</h2>
+  <p class="sub">From the offline analysis in the repo: benchmarks, forecasting and the ghost-trip study. Every number
+    reproduces from a script there.</p>
+  <div class="findings" id="findings"></div>
+</section>
+
+<footer>
+  <p>Live data: King County Metro GTFS-realtime (public), refreshed every 20 seconds. "Likely ghost" is a live estimate;
+    the repo's batch analysis also requires the trip to have been watched from before its start.</p>
+  <p>Built by Pravanram Vijayabarath · <a href="https://github.com/TheRealDeal53/ghost-bus">github.com/TheRealDeal53/ghost-bus</a></p>
+</footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const fmt = (n) => n == null ? "–" : n.toLocaleString();
+let ROUTES = {};
+
+async function getJSON(url, opts) {
+  const r = await fetch(url, opts);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || r.statusText);
+  return d;
+}
+
+function setFeed(d) {
+  const el = $("feed");
+  const ok = !d.stale;
+  el.innerHTML = `<span class="dot ${ok ? "live" : "stale"}"></span><span>${ok ? "Live" : "Feed stale"} · updated ${d.feed_age_s}s ago</span>`;
+}
+
+// ---------------------------------------------------------------- fleet map
+let VEH = [];
+function drawMap() {
+  const c = $("map"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  if (!VEH.length) return;
+  // robust bounds (2nd-98th percentile) so a few outliers don't shrink the city
+  const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(p * (s.length - 1))]; };
+  const lats = VEH.map(v => v[0]), lons = VEH.map(v => v[1]);
+  let la0 = q(lats, .01), la1 = q(lats, .99), lo0 = q(lons, .01), lo1 = q(lons, .99);
+  const kx = Math.cos((la0 + la1) / 2 * Math.PI / 180);           // equirectangular, true aspect
+  const pad = 16, sx = (w - 2 * pad) / ((lo1 - lo0) * kx), sy = (h - 2 * pad) / (la1 - la0), s = Math.min(sx, sy);
+  const ox = (w - (lo1 - lo0) * kx * s) / 2, oy = (h - (la1 - la0) * s) / 2;
+  const col = (d) => d == null ? css("--faint") : d >= 600 ? css("--accent") : d >= 300 ? css("--warn") : css("--ok");
+  const order = [...VEH].sort((a, b) => (a[3] ?? -1e9) - (b[3] ?? -1e9));  // late buses on top
+  for (const [la, lo, , d] of order) {
+    const x = ox + (lo - lo0) * kx * s, y = oy + (la1 - la) * s;
+    if (x < -5 || y < -5 || x > w + 5 || y > h + 5) continue;
+    g.beginPath(); g.arc(x, y, d != null && d >= 600 ? 3.6 : 2.6, 0, 7);
+    g.fillStyle = col(d); g.globalAlpha = .9; g.fill();
+  }
+  g.globalAlpha = 1;
+}
+addEventListener("resize", drawMap);
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", drawMap);
+
+// ---------------------------------------------------------------- live panels
+async function refresh() {
+  try {
+    const s = await getJSON("/api/summary");
+    setFeed(s);
+    $("s-buses").textContent = fmt(s.buses_reporting);
+    $("s-trips").textContent = fmt(s.trips_predicted);
+    $("s-ghosts").textContent = fmt(s.likely_ghosts);
+    $("s-late").textContent = fmt(s.late_10min);
+    VEH = s.vehicles; drawMap();
+  } catch (e) { $("feed").innerHTML = `<span class="dot stale"></span><span>Live feed unavailable</span>`; }
+  try {
+    const g = await getJSON("/api/ghosts");
+    $("ghosts").innerHTML = g.ghosts.length ? `<table><thead><tr><th>Route</th><th>Toward</th><th>Overdue</th></tr></thead><tbody>${
+      g.ghosts.map(x => `<tr><td class="route">${esc(x.route)}</td><td class="hs">${esc(x.headsign)}</td><td class="num">${x.minutes_overdue} min</td></tr>`).join("")
+    }</tbody></table>` : `<p class="empty">No likely ghosts right now.</p>`;
+  } catch (e) { $("ghosts").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  try {
+    const l = await getJSON("/api/late?min_minutes=10");
+    $("late").innerHTML = l.late.length ? `<table><thead><tr><th>Route</th><th>Toward</th><th>Late</th></tr></thead><tbody>${
+      l.late.slice(0, 15).map(x => `<tr><td class="route">${esc(x.route)}</td><td class="hs">${esc(x.headsign)}</td><td class="num"><span class="badge b-late">${x.delay_min} min</span></td></tr>`).join("")
+    }</tbody></table>` : `<p class="empty">No buses 10+ minutes late.</p>`;
+  } catch (e) { $("late").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- stop search + arrivals
+let tmr, currentStop = null;
+$("q").addEventListener("input", (e) => {
+  clearTimeout(tmr);
+  const q = e.target.value.trim();
+  if (q.length < 2) { $("results").innerHTML = ""; return; }
+  tmr = setTimeout(async () => {
+    const r = await getJSON(`/api/stops?q=${encodeURIComponent(q)}`).catch(() => []);
+    $("results").innerHTML = r.map(s => `<button data-id="${esc(s.stop_id)}">${esc(s.name)} <small>#${esc(s.stop_id)}</small></button>`).join("")
+      || `<p class="empty">No matching stop.</p>`;
+  }, 200);
+});
+$("results").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  currentStop = b.dataset.id; $("results").innerHTML = ""; loadArrivals();
+});
+const BADGE = { tracked: ["b-tracked", "bus on its way"], likely_ghost: ["b-ghost", "likely ghost"],
+                upcoming: ["b-upcoming", "not started yet"], late_start: ["b-late", "bus finishing a trip"],
+                canceled: ["b-canceled", "canceled"] };
+async function loadArrivals() {
+  if (!currentStop) return;
+  try {
+    const d = await getJSON(`/api/arrivals?stop_id=${encodeURIComponent(currentStop)}`);
+    const rows = d.arrivals.map(a => {
+      const [cls, label] = BADGE[a.status] || ["b-upcoming", a.status];
+      const late = a.delay_min == null ? "" : a.delay_min > 1 ? `${a.delay_min} min late` : a.delay_min < -1 ? `${-a.delay_min} min early` : "on time";
+      return `<tr><td class="route">${esc(a.route)}</td><td class="hs">${esc(a.headsign)}<br><span class="badge ${cls}">${label}</span> ${late ? `<span class="muted" style="font-size:12px">· ${late}</span>` : ""}</td>
+              <td class="num">${Math.max(0, Math.round(a.minutes))} min</td></tr>`;
+    }).join("");
+    $("arrivals").innerHTML = `<p class="muted" style="margin:0 0 6px;font-size:13px"><b>${esc(d.stop)}</b> · next hour</p>` +
+      (rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="empty">No predicted arrivals in the next hour.</p>`);
+  } catch (e) { $("arrivals").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- GhostQL console
+const EXAMPLES = [
+  ["Most delayed routes", "SELECT route, count(*), avg(delay) FROM positions WHERE delay > 5m GROUP BY route ORDER BY avg(delay) DESC LIMIT 10"],
+  ["Delay by 30 min", "SELECT bucket(ts, 30m) AS t, count(*), avg(delay) FROM positions GROUP BY t ORDER BY t"],
+  ["Buses per route", "SELECT route, count_distinct(vehicle) FROM positions GROUP BY route ORDER BY count_distinct(vehicle) DESC LIMIT 10"],
+  ["Downtown box", "SELECT count(*), avg(speed) FROM positions WHERE lat BETWEEN 47.600 AND 47.615 AND lon BETWEEN -122.345 AND -122.325"],
+  ["Query plan", "EXPLAIN SELECT count(*) FROM positions WHERE delay > 10m AND route = '100001'"],
+];
+$("examples").innerHTML = EXAMPLES.map((e, i) => `<button data-i="${i}">${esc(e[0])}</button>`).join("");
+$("examples").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; $("sql").value = EXAMPLES[b.dataset.i][1]; runQuery(); });
+$("run").addEventListener("click", runQuery);
+$("sql").addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") runQuery(); });
+const cell = (col, v) => {
+  if (v == null) return "";
+  if (col === "route" && ROUTES[v]) return `${esc(ROUTES[v])} <small class="muted">${esc(v)}</small>`;
+  if (col === "t" || col === "ts") return esc(new Date(v).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+  if (typeof v === "number" && !Number.isInteger(v)) return v.toFixed(2);
+  return esc(typeof v === "number" ? v.toLocaleString() : v);
+};
+async function runQuery() {
+  $("qout").innerHTML = `<p class="qstats">running…</p>`;
+  try {
+    const d = await getJSON("/api/query", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql: $("sql").value }) });
+    if (d.plan) { $("qout").innerHTML = `<pre class="plan" style="margin-top:12px">${esc(d.plan)}</pre>`; return; }
+    const s = d.stats || {};
+    $("qout").innerHTML = `<p class="qstats">scanned <b>${fmt(s.rows_scanned)}</b> rows · skipped <b>${s.blocks_skipped}/${s.blocks_total}</b> blocks via zone maps · engine time <b>${(s.exec_ms ?? 0).toFixed(2)} ms</b> · ${d.row_count} result rows</p>
+      <div class="scroll"><table><thead><tr>${d.columns.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${
+        d.rows.map(r => `<tr>${r.map((v, i) => `<td class="num">${cell(d.columns[i], v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  } catch (e) { $("qout").innerHTML = `<p class="err" style="margin-top:12px">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- findings
+async function findings() {
+  try {
+    const [r, a] = await Promise.all([getJSON("/results.json"), getJSON("/api/archive")]);
+    ROUTES = a.routes || {};
+    $("arch").textContent = `${fmt(a.rows)} archived real positions (${(a.encoded_bytes / 1e6).toFixed(1)} MB compressed)`;
+    const b = r.benchmark, f = r.forecast, g = r.ghost_study, m = r.geomatch;
+    $("findings").innerHTML = [
+      [`${b.geomean_p95_speedup}×`, `faster than indexed PostgreSQL at p95, geometric mean of ${b.queries.length} queries over ${(b.rows / 1e6).toFixed(0)}M positions, identical results.`],
+      [`${b.postgres_gb} → ${b.ghostdb_gb} GB`, `storage for the same ${(b.rows / 1e6).toFixed(0)}M positions versus PostgreSQL with its indexes.`],
+      [`−${f.improvement_pct}%`, `arrival-time error vs the official feed (${f.official_min} → ${f.gbm_min} min, ${f.trips} trips) with XGBoost on a day the model never saw.`],
+      [`${g.ghosts} ghosts`, `on ${g.routes} routes in the batch study: ${g.rate_pct}% of ${fmt(g.observable_trips)} trips watched from start to finish.`],
+      [`${m.corrected_pct}%`, `of the ${m.off_shape_pct}% of GPS fixes that fell 20+ m off route were snapped back with PostGIS.`],
+      [`66,294`, `GoogleTest checks on the engine: codec fuzzing, crash recovery and differential query tests.`],
+    ].map(([n, p]) => `<div class="finding"><div class="n">${esc(n)}</div><p>${esc(p)}</p></div>`).join("");
+  } catch (e) { $("findings").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+refresh(); findings();
+setInterval(() => { refresh(); loadArrivals(); }, 30000);
+</script>
+</body>
+</html>
