@@ -54,5 +54,4 @@ subprocess.run(["docker", "compose", "restart", "-t", "2", "kafka"], check=True)
 wait("ingest resumes by itself after a broker restart", lambda: value("ghostbus_ingest_rows_total") > before + 50, 240)
 for p in DASH["panels"]:
     for t in p["targets"]:
-        assert prom(t["expr"]), f"panel {p['title']!r}: no data for {t['expr']}"
-print(f"ok   all {len(DASH['panels'])} dashboard panels have data")
+        wait(f"panel {p['title']!r} has data for {t['legendFormat']}", lambda: prom(t["expr"]), 150)

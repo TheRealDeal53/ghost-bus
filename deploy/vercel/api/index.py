@@ -434,6 +434,10 @@ def health():
 @app.get("/api/metrics")
 def metrics():
     """Prometheus exposition. Serverless: every counter belongs to one instance, so each series carries its id."""
+    try:
+        snapshot()  # a scrape often starts a fresh instance, which would otherwise have no feed gauges to report
+    except HTTPException:
+        pass  # the agency is down: still report the counters
     L, seen = [], set()
     lab = lambda ls: "{" + ",".join(f'{k}="{v}"' for k, v in (*ls, ("instance_id", INSTANCE))) + "}"
     with _mlock:

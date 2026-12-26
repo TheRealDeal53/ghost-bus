@@ -49,7 +49,7 @@ learns where the official arrival estimates go wrong, and explains each delay to
 | Ghost trips | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 66,406 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 28 pytest; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 66,406 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 29 pytest; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
 
 ## Demo in five minutes
 
@@ -162,7 +162,8 @@ serverless function computes exactly what training computed, with the same file 
 | bus comes 2+ min *before* the time shown | 15.6 % | 11.4 % |
 
 First live score (Dec 26, 1,230 predictions the deployed site made about 10 min ahead): 1.36 min against 1.63 for the
-official feed, 77.5 % inside the range; 22 % had not arrived when the 27-minute run ended and are not counted.
+official feed, 77.5 % inside the range; 22 % have no recorded arrival and are not counted,
+partly because the laptop running the check slept for some of it. Treat it as a first reading, not a result.
 
 Limits: one full test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
 so its own score comes from the live monitor (`scripts/monitor.py`), which shares no code with the model.

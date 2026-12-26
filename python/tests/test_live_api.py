@@ -238,6 +238,16 @@ def test_metrics_exposition_parses(w):
     assert any(s.name.endswith("_count") and s.labels["path"] == "/api/summary" and s.value == 1 for s in h)
 
 
+def test_metrics_on_a_fresh_instance(w):
+    """Regression: the first scrape of a new instance had no feed gauges; during an outage it must still answer."""
+    w.add(*w.pick(-1300, -800))
+    c = TestClient(w.api.app)
+    assert "ghostbus_feed_age_seconds" in c.get("/api/metrics").text
+    w.api._feed, w.fail = {"at": 0.0}, "timeout"
+    r = c.get("/api/metrics")
+    assert r.status_code == 200 and "ghostbus_feed_fetch_errors_total" in r.text
+
+
 def test_site_runs_the_code_the_model_was_trained_with():
     for f in ("nowcast", "schedpack", "trees"):
         assert (SITE / "api" / f"_{f}.py").read_text() == (ROOT / "python" / "ghostbus" / f"{f}.py").read_text(), "run deploy/prepare.py"
