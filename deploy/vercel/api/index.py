@@ -1,216 +1,433 @@
 """Ghost Bus Live: serverless API (Vercel Python, FastAPI).
 
-Live endpoints read King County Metro's public GTFS-realtime feeds on demand and
-classify every trip the official feed is predicting right now:
+Reads King County Metro's public GTFS-realtime feeds on demand, classifies every trip the
+official feed is predicting, and predicts each arrival with a calibrated range:
 
-  tracked       a bus is reporting GPS on this trip
+  tracked       a bus is reporting GPS on this trip (waiting = still at its first stop)
   upcoming      not due to start yet (start + 10 min grace not reached)
   late_start    its assigned bus is still finishing an earlier trip
   likely_ghost  past start + 10 min, still predicted to riders, no bus reporting on it
                 and its assigned bus is not running anything else
   canceled      the agency marked it CANCELED
 
-Feeds are cached for 20 s per instance and responses carry CDN cache headers, so the
-agency's feed is fetched a few times a minute at most, whatever the traffic.
-
-/api/query runs GhostQL on the archived positions with the project's C++20 engine
-(libghostdb.so, loaded through its C API) inside this function.
+Feeds are cached 20 s per instance and responses carry CDN cache headers, so the agency is
+polled a few times a minute at most, whatever the traffic. If the agency fails, the last good
+snapshot is served for up to 10 minutes, marked stale, and arrival predictions are withheld
+once it is too old to trust. /api/query runs GhostQL on archived positions in the C++ engine.
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
+import math
 import os
 import sys
+import tarfile
 import threading
 import time
 import urllib.request
+import uuid
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse
-from google.transit import gtfs_realtime_pb2 as rt
+import numpy as np
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # for the vendored _ghostdb client
-TZ = ZoneInfo("America/Los_Angeles")
-VP_URL = "https://s3.amazonaws.com/kcm-alerts-realtime-prod/vehiclepositions.pb"
-TU_URL = "https://s3.amazonaws.com/kcm-alerts-realtime-prod/tripupdates.pb"
-FEED_TTL_S = 20
-STALE_FEED_S = 90
-GRACE_S = 600          # same rules as the batch ghost-trip analysis in the repo
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the vendored modules next to this file
+import _nowcast as nc  # noqa: E402
+from _schedpack import Pack  # noqa: E402
+from _trees import predict  # noqa: E402
+
+VP_URL = os.environ.get("VP_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-prod/vehiclepositions.pb")
+TU_URL = os.environ.get("TU_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-prod/tripupdates.pb")
+FEED_TTL_S = float(os.environ.get("FEED_TTL_S", 20))
+STALE_FEED_S = 90       # shown as stale
+UNUSABLE_FEED_S = 600   # an outage longer than this returns 503 instead of old data
+GRACE_S = 600           # same rules as the batch ghost-trip analysis in the repo
 BUSY_ELSEWHERE_S = 600
-CANCELED = rt.TripDescriptor.CANCELED
-SKIPPED = rt.TripUpdate.StopTimeUpdate.SKIPPED
+MAX_GPS_AGE_S = 300     # do not predict from a bus that has gone quiet
+BANDS = np.array([0, 2, 5, 10, 15, 20, 30.01])
 
+PACK = Pack(ROOT / "data" / "schedpack.npz")
+NAMES = PACK.meta["stop_names"]
+ROUTE_NAME = dict(zip(PACK.meta["routes"], PACK.meta["route_names"]))
+
+
+def _load_model():
+    z = np.load(ROOT / "data" / "nowcast.npz")
+    if list(z["features"]) != nc.FEATURES:
+        raise RuntimeError("model and feature code disagree")
+    m = {"widen": z["widen"], "info": json.loads(str(z["info"]))}
+    for k in z.files:
+        if "." in k:
+            a, b = k.split(".")
+            m.setdefault(a, {})[b] = z[k]
+    return m
+
+
+MODEL = _load_model()
 app = FastAPI(title="Ghost Bus Live")
-SCHED = json.loads((ROOT / "data" / "schedule.json").read_text())
-STOPS = SCHED["stops"]
-_lock = threading.Lock()
-_feed: dict = {"at": 0.0}
-_origin_cache: dict[str, int] = {}
+
+# ---------------------------------------------------------------- metrics (Prometheus text format)
+INSTANCE, STARTED = uuid.uuid4().hex[:8], time.time()
+BUCKETS = (.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10)
+_mlock = threading.Lock()
+_count: dict[tuple, float] = {}
+_hist: dict[str, list] = {}
 
 
-def cached(payload, s_maxage: int = FEED_TTL_S) -> JSONResponse:
+def inc(name: str, v: float = 1, **labels):
+    k = (name, tuple(sorted(labels.items())))
+    with _mlock:
+        _count[k] = _count.get(k, 0) + v
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    t = time.perf_counter()
+    code = 500
+    try:
+        r = await call_next(request)
+        code = r.status_code
+        return r
+    finally:
+        dt = time.perf_counter() - t
+        route = request.scope.get("route")
+        path = getattr(route, "path", "other")  # the template, never the raw URL: bounded labels, nothing personal
+        inc("ghostbus_http_requests_total", path=path, code=str(code))
+        with _mlock:
+            h = _hist.setdefault(path, [0] * (len(BUCKETS) + 1) + [0.0])
+            h[next((i for i, b in enumerate(BUCKETS) if dt <= b), len(BUCKETS))] += 1
+            h[-1] += dt
+
+
+def cached(payload, s_maxage: int = 20) -> JSONResponse:
     return JSONResponse(payload, headers={"Cache-Control": f"public, s-maxage={s_maxage}, stale-while-revalidate=40"})
 
 
-def origin(yyyymmdd: str) -> int:
-    """GTFS times count from noon minus 12 h on the service day (correct across DST)."""
-    o = _origin_cache.get(yyyymmdd)
-    if o is None:
-        d = dt.datetime.strptime(yyyymmdd, "%Y%m%d").replace(hour=12, tzinfo=TZ)
-        o = _origin_cache[yyyymmdd] = int(d.timestamp()) - 43200
-    return o
+# ---------------------------------------------------------------- live state
+_lock = threading.Lock()
+_feed: dict = {"at": 0.0}
+_last_report: dict[str, int] = {}
 
 
 def _fetch(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "ghostbus-live/1.0"})
-    with urllib.request.urlopen(req, timeout=12) as r:
-        return r.read()
+    for attempt in (0, 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ghostbus-live/2.0"})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                return r.read()
+        except Exception:
+            inc("ghostbus_feed_fetch_errors_total")
+            if attempt:
+                raise
+            time.sleep(0.3)
+
+
+def _refresh() -> dict:
+    t = time.perf_counter()
+    vt, tt, veh, ups = nc.parse(_fetch(VP_URL), _fetch(TU_URL))
+    if not vt or not tt:
+        raise ValueError("feed has no timestamp")
+    if vt < _feed.get("feed_ts", 0):
+        inc("ghostbus_feed_out_of_order_total")  # an older file from a cache: never step back in time
+        raise ValueError("feed went backwards")
+    dup = sum(_last_report.get(k) == v["ts"] for k, v in veh.items())
+    inc("ghostbus_position_reports_total", len(veh))
+    inc("ghostbus_position_duplicates_total", dup)
+    _last_report.update({k: v["ts"] for k, v in veh.items()})
+    now = tt  # the clock the model was trained on
+    buses = nc.buses_in(PACK, now, veh, ups)
+    on = {(v["trip"], v["start_date"]): v for v in veh.values() if v["trip"]}
+    trips, unmatched = [], 0
+    for u in ups:
+        key = (u["trip"], u["start_date"])
+        s = PACK.trip(u["trip"])
+        unmatched += s is None
+        start = end = None
+        if s is not None and u["start_date"]:
+            o = nc.origin(u["start_date"]) + s.start
+            start, end = int(o), int(o + s.off[-1])
+        bus, b = on.get(key), buses.get(key)
+        asg = veh.get(u["vehicle"]) if u["vehicle"] else None
+        busy = asg is not None and asg["trip"] and asg["trip"] != u["trip"] and now - asg["ts"] < BUSY_ELSEWHERE_S
+        if u["canceled"]:
+            status = "canceled"
+        elif bus is not None:
+            status = "tracked"
+        elif start is None or now < start + GRACE_S:
+            status = "upcoming"
+        elif busy:
+            status = "late_start"
+        elif now <= end + 300:
+            status = "likely_ghost"
+        else:
+            status = "ended"
+        d = nc.current_delay(b) if b is not None else None
+        trips.append({"trip": u["trip"], "start_date": u["start_date"], "route_id": u["route"], "route": ROUTE_NAME.get(u["route"], u["route"]),
+                      "headsign": s.head if s else "", "status": status, "delay_s": None if d is None else round(d),
+                      "waiting": bool(b is not None and b.at_terminal), "sched_start": start, "sched_end": end,
+                      "bus": bus, "b": b, "sched": s, "stops": u["stops"]})
+    inc("ghostbus_feed_refresh_total")
+    return {"at": time.time(), "feed_ts": min(vt, tt), "now": now, "trips": trips, "vehicles": veh, "ctx": nc.context(list(buses.values())),
+            "unmatched": unmatched, "duplicates": dup, "refresh_ms": round((time.perf_counter() - t) * 1000, 1),
+            "by_trip": {t_["trip"]: t_ for t_ in trips}}
 
 
 def snapshot() -> dict:
-    """Parsed live state, refreshed at most every FEED_TTL_S per warm instance."""
+    global _feed
     with _lock:
         if time.time() - _feed["at"] < FEED_TTL_S and "trips" in _feed:
             return _feed
-        vp, tu = rt.FeedMessage(), rt.FeedMessage()
-        vp.ParseFromString(_fetch(VP_URL))
-        tu.ParseFromString(_fetch(TU_URL))
-        now = int(time.time())
-        vehicles, on_trip = {}, {}
-        for e in vp.entity:
-            if not e.HasField("vehicle"):
-                continue
-            v = e.vehicle
-            if v.position.latitude == 0 and v.position.longitude == 0:
-                continue  # no GPS fix
-            vid = v.vehicle.id or e.id
-            rec = {"id": vid, "lat": round(v.position.latitude, 5), "lon": round(v.position.longitude, 5),
-                   "trip": v.trip.trip_id or None, "start_date": v.trip.start_date or None,
-                   "route": v.trip.route_id or None, "ts": int(v.timestamp or vp.header.timestamp)}
-            vehicles[vid] = rec
-            if rec["trip"]:
-                on_trip[(rec["trip"], rec["start_date"])] = rec
-        trips = []
-        for e in tu.entity:
-            if not e.HasField("trip_update"):
-                continue
-            t = e.trip_update
-            tid, sd = t.trip.trip_id, t.trip.start_date
-            info = SCHED["trips"].get(tid)
-            route = t.trip.route_id or (info[0] if info else "")
-            sched_start = sched_end = None
-            if info and sd:
-                sched_start, sched_end = origin(sd) + info[3], origin(sd) + info[4]
-            stops, delay = [], None
-            for s in t.stop_time_update:
-                ev = s.arrival if s.HasField("arrival") else (s.departure if s.HasField("departure") else None)
-                if ev is None or s.schedule_relationship == SKIPPED:
-                    continue
-                if delay is None and ev.HasField("delay"):
-                    delay = int(ev.delay)
-                if ev.HasField("time") and ev.time:
-                    stops.append((s.stop_id, int(ev.time)))
-            veh_id = t.vehicle.id or None
-            bus = on_trip.get((tid, sd)) or on_trip.get((tid, None))
-            assigned = vehicles.get(veh_id) if veh_id else None
-            busy_elsewhere = (assigned is not None and assigned["trip"] and assigned["trip"] != tid
-                              and now - assigned["ts"] < BUSY_ELSEWHERE_S)
-            if t.trip.schedule_relationship == CANCELED:
-                status = "canceled"
-            elif bus is not None:
-                status = "tracked"
-            elif sched_start is None or now < sched_start + GRACE_S:
-                status = "upcoming"
-            elif busy_elsewhere:
-                status = "late_start"
-            elif now <= sched_end + 300:
-                status = "likely_ghost"
-            else:
-                status = "ended"
-            trips.append({"trip": tid, "route_id": route, "route": SCHED["routes"].get(route, route),
-                          "headsign": info[1] if info else "", "status": status, "delay_s": delay,
-                          "sched_start": sched_start, "sched_end": sched_end, "vehicle": veh_id,
-                          "bus": bus, "stops": stops})
-        _feed.clear()
-        _feed.update({"at": time.time(), "feed_ts": int(vp.header.timestamp), "trips": trips, "vehicles": vehicles})
+        try:
+            _feed = _refresh()
+        except Exception as e:
+            inc("ghostbus_feed_fallback_total", reason=type(e).__name__)
+            if "trips" not in _feed or time.time() - _feed["feed_ts"] > UNUSABLE_FEED_S:
+                raise HTTPException(503, "The agency's live feed is unavailable right now.", headers={"Retry-After": "30"})
+            _feed["at"] = time.time() - FEED_TTL_S + 5  # keep the last good snapshot; retry in 5 s
         return _feed
 
 
-def feed_meta(s: dict) -> dict:
+def meta(s: dict) -> dict:
     age = int(time.time()) - s["feed_ts"]
     return {"feed_time": s["feed_ts"], "feed_age_s": age, "stale": age > STALE_FEED_S}
+
+
+def predicted(s: dict, t: dict) -> dict[int, tuple]:
+    """{stop index: (eta, early, late)} epoch seconds for one tracked trip."""
+    b = t["b"]
+    if b is None or t["status"] != "tracked" or b.report_age > MAX_GPS_AGE_S or b.off_route > 500 or time.time() - s["feed_ts"] > 180:
+        return {}
+    if "pred" not in t:
+        k, X = nc.features(b, s["ctx"])
+        out = {}
+        if len(k):
+            off = b.eta[k]
+            h = (off - b.now) / 60
+            w = MODEL["widen"][np.clip(np.searchsorted(BANDS, h, "right") - 1, 0, len(BANDS) - 2)]
+            c = predict(MODEL["point"], X)
+            lo, hi = np.minimum(predict(MODEL["q10"], X) - w, c), np.maximum(predict(MODEL["q90"], X) + w, c)
+            # a bus cannot reach a later stop before an earlier one
+            mono = lambda v: np.maximum.accumulate(np.maximum(off + v * 60, b.now))
+            out = {int(i): (int(a), int(e), int(l)) for i, a, e, l in zip(k, mono(c), mono(lo), mono(hi))}
+            inc("ghostbus_predictions_total", len(k))
+        t["pred"] = out
+    return t["pred"]
+
+
+def by_stop(t: dict) -> dict[int, int]:
+    """{index in the schedule: official epoch} for one trip."""
+    s = t["sched"]
+    if s is None:
+        return {}
+    ix = {int(q): i for i, q in enumerate(s.seq)}
+    return {ix[q]: a for q, a in t["stops"] if q in ix}
+
+
+mins = lambda v: None if v is None else round(v / 60)
 
 
 @app.get("/api/summary")
 def summary():
     s = snapshot()
-    by = {}
+    by: dict[str, int] = {}
     for t in s["trips"]:
         by[t["status"]] = by.get(t["status"], 0) + 1
-    ghosts = [t for t in s["trips"] if t["status"] == "likely_ghost"]
-    late = [t for t in s["trips"] if t["status"] == "tracked" and (t["delay_s"] or 0) >= 600]
-    delay_of = {t["bus"]["id"]: t["delay_s"] for t in s["trips"] if t["bus"]}
-    vehicles = [[v["lat"], v["lon"], SCHED["routes"].get(v["route"], v["route"] or ""), delay_of.get(v["id"])]
-                for v in s["vehicles"].values()]
-    return cached({**feed_meta(s), "buses_reporting": len(s["vehicles"]), "trips_predicted": len(s["trips"]),
-                   "by_status": by, "likely_ghosts": len(ghosts),
-                   "ghost_routes": len({t["route"] for t in ghosts}), "late_10min": len(late),
-                   "vehicles": vehicles})
+    g = [t for t in s["trips"] if t["status"] == "likely_ghost"]
+    late = sum(t["status"] == "tracked" and (t["delay_s"] or 0) >= 600 for t in s["trips"])
+    return cached({**meta(s), "buses_reporting": len(s["vehicles"]), "trips_predicted": len(s["trips"]), "by_status": by,
+                   "likely_ghosts": len(g), "ghost_routes": len({t["route"] for t in g}), "late_10min": late})
+
+
+@app.get("/api/vehicles")
+def vehicles():
+    s = snapshot()
+    now, out = time.time(), []
+    for v in s["vehicles"].values():
+        t = s["by_trip"].get(v["trip"]) if v["trip"] else None
+        if t is not None and t["bus"] is not v:
+            t = None
+        out.append([v["id"], round(v["lat"], 5), round(v["lon"], 5), ROUTE_NAME.get(v["route"], v["route"] or ""), t["headsign"] if t else "",
+                    t["delay_s"] if t else None, int(t["waiting"]) if t else 0, v["ts"], v["trip"]])
+    return cached({**meta(s), "server_time": int(now),
+                   "fields": ["id", "lat", "lon", "route", "headsign", "delay_s", "waiting", "report_ts", "trip"], "vehicles": out})
+
+
+@app.get("/api/trip")
+def trip(trip: str = Query(..., max_length=40)):
+    s = snapshot()
+    t = s["by_trip"].get(trip)
+    if t is None or t["sched"] is None:
+        raise HTTPException(404, "that trip is not in the live feed")
+    off, p, sc = by_stop(t), predicted(s, t), t["sched"]
+    now = s["now"]
+    st = [{"stop_id": PACK.meta["stops"][sc.stop[i]], "name": NAMES[sc.stop[i]], "official": off[i],
+           "ours": p[i][0] if i in p else None, "early": p[i][1] if i in p else None, "late": p[i][2] if i in p else None}
+          for i in sorted(off) if off[i] >= now][:12]
+    a, b = PACK.shape_end[sc.shape], PACK.shape_end[sc.shape + 1]
+    return cached({**meta(s), "trip": trip, "route": t["route"], "headsign": t["headsign"], "status": t["status"], "waiting": t["waiting"],
+                   "delay_min": mins(t["delay_s"]), "departs": t["sched_start"] if t["waiting"] else None,
+                   "report_ts": t["bus"]["ts"] if t["bus"] else None, "stops": st, "path": path(a, b)})
+
+
+def path(a: int, b: int, tol: float = 6.0) -> list:
+    """Route shape as [lon, lat], simplified to `tol` metres (Douglas-Peucker)."""
+    x, y = PACK.sx[a:b], PACK.sy[a:b]
+    keep, stack = {0, b - a - 1}, [(0, b - a - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2:
+            continue
+        dx, dy = x[j] - x[i], y[j] - y[i]
+        n = math.hypot(dx, dy)
+        px, py = x[i + 1:j] - x[i], y[i + 1:j] - y[i]
+        d = np.abs(dx * py - dy * px) / n if n > 0 else np.hypot(px, py)
+        k = int(np.argmax(d))
+        if d[k] > tol:
+            keep.add(i + 1 + k)
+            stack += [(i, i + 1 + k), (i + 1 + k, j)]
+    k = np.array(sorted(keep)) + a
+    return [[round(float(o), 5), round(float(l), 5)] for l, o in zip(PACK.shape_lat[k], PACK.shape_lon[k])]
+
+
+@app.get("/api/route")
+def route(route: str = Query(..., max_length=60)):
+    rid = [i for i, n in enumerate(PACK.meta["route_names"]) if n.lower() == route.lower()]
+    if not rid:
+        raise HTTPException(404, "unknown route")
+    m = np.isin(PACK.trip_route, rid)
+    sh, n = np.unique(PACK.pat_shape[PACK.prof_pat[PACK.trip_prof[m]]], return_counts=True)
+    keep = sh[np.argsort(-n)][:6]
+    return cached({"route": route, "paths": [path(PACK.shape_end[i], PACK.shape_end[i + 1]) for i in keep]}, s_maxage=86400)
 
 
 @app.get("/api/ghosts")
 def ghosts():
     s = snapshot()
-    out = [{"route": t["route"], "headsign": t["headsign"], "trip": t["trip"],
-            "sched_start": t["sched_start"], "minutes_overdue": round((time.time() - t["sched_start"]) / 60)}
-           for t in s["trips"] if t["status"] == "likely_ghost"]
+    out = [{"route": t["route"], "headsign": t["headsign"], "trip": t["trip"], "sched_start": t["sched_start"],
+            "minutes_overdue": round((s["now"] - t["sched_start"]) / 60)} for t in s["trips"] if t["status"] == "likely_ghost"]
     out.sort(key=lambda g: (g["route"], g["sched_start"]))
-    return cached({**feed_meta(s), "ghosts": out})
+    return cached({**meta(s), "ghosts": out})
 
 
 @app.get("/api/late")
 def late(min_minutes: int = Query(10, ge=1, le=120)):
     s = snapshot()
-    out = [{"route": t["route"], "headsign": t["headsign"], "vehicle": t["bus"]["id"], "delay_min": round(t["delay_s"] / 60),
-            "report_age_s": int(time.time()) - t["bus"]["ts"]}
-           for t in s["trips"] if t["status"] == "tracked" and (t["delay_s"] or 0) >= min_minutes * 60
-           and t["delay_s"] < 3 * 3600]
+    out = [{"route": t["route"], "headsign": t["headsign"], "trip": t["trip"], "vehicle": t["bus"]["id"], "delay_min": round(t["delay_s"] / 60)}
+           for t in s["trips"] if t["status"] == "tracked" and min_minutes * 60 <= (t["delay_s"] or 0) < 3 * 3600]
     out.sort(key=lambda x: -x["delay_min"])
-    return cached({**feed_meta(s), "late": out[:30]})
+    return cached({**meta(s), "late": out[:30]})
 
 
 @app.get("/api/stops")
 def stops(q: str = Query(..., min_length=2, max_length=80)):
     ql = q.lower().replace(" and ", " & ")
-    hits = [{"stop_id": sid, "name": v[0]} for sid, v in STOPS.items() if ql in v[0].lower() or sid == q][:12]
-    return cached(hits, s_maxage=86400)
+    return cached([{"stop_id": i, "name": n} for i, n in zip(PACK.meta["stops"], NAMES) if ql in n.lower() or i == q][:12], s_maxage=86400)
 
 
 @app.get("/api/arrivals")
 def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(60, ge=5, le=120)):
-    if stop_id not in STOPS:
+    si = PACK.stop_index.get(stop_id)
+    if si is None:
         raise HTTPException(404, "unknown stop")
     s = snapshot()
-    now = int(time.time())
+    now, out = time.time(), []
+    for t in s["trips"]:
+        if t["status"] == "ended" or t["sched"] is None:
+            continue
+        at = np.nonzero(t["sched"].stop == si)[0]
+        if not len(at):
+            continue
+        off = by_stop(t)
+        for i in at:
+            eta = off.get(int(i))
+            if eta is None or eta <= s["now"] - 60 or eta > now + horizon_min * 60:
+                continue
+            if t["b"] is not None and i < t["b"].cur:
+                continue  # already passed
+            p = predicted(s, t).get(int(i))
+            out.append({"trip": t["trip"], "route": t["route"], "headsign": t["headsign"], "status": t["status"], "waiting": t["waiting"],
+                        "official": eta, "ours": p[0] if p else None, "early": p[1] if p else None, "late": p[2] if p else None,
+                        "delay_min": mins(t["delay_s"]), "departs": t["sched_start"] if t["waiting"] else None,
+                        "report_ts": t["bus"]["ts"] if t["bus"] else None})
+    out.sort(key=lambda a: a["ours"] or a["official"])
+    return cached({**meta(s), "server_time": int(now), "stop_id": stop_id, "stop": NAMES[si], "arrivals": out[:25]})
+
+
+@app.get("/api/predictions")
+def predictions(horizon_min: float = Query(10, ge=2, le=29)):
+    """One prediction per tracked bus, for the stop closest to the horizon. scripts/monitor.py scores these against reality."""
+    s = snapshot()
     out = []
     for t in s["trips"]:
-        if t["status"] == "ended":
+        p = predicted(s, t)
+        if not p:
             continue
-        eta = next((ts for sid, ts in t["stops"] if sid == stop_id), None)
-        if eta is None or eta < now - 60 or eta > now + horizon_min * 60:
-            continue
-        bus = t["bus"]
-        out.append({"route": t["route"], "headsign": t["headsign"], "status": t["status"],
-                    "minutes": round((eta - now) / 60, 1), "delay_min": None if t["delay_s"] is None else round(t["delay_s"] / 60),
-                    "bus_report_age_s": None if bus is None else now - bus["ts"]})
-    out.sort(key=lambda a: a["minutes"])
-    name, lat, lon = STOPS[stop_id]
-    return cached({**feed_meta(s), "stop_id": stop_id, "stop": name, "arrivals": out[:20]})
+        b = t["b"]
+        i = min(p, key=lambda j: abs(b.eta[j] - b.now - horizon_min * 60))
+        if abs(b.eta[i] - b.now - horizon_min * 60) <= 90:
+            out.append([t["trip"], t["start_date"], int(t["sched"].seq[i]), int(b.eta[i]), *p[i]])
+    return cached({**meta(s), "at": s["now"], "model": MODEL["info"], "fields": ["trip", "start_date", "stop_seq", "official", "ours", "early", "late"], "predictions": out})
+
+
+# ---------------------------------------------------------------- health
+@app.get("/api/health")
+def health():
+    checks, s = {}, None
+    try:
+        s = snapshot()
+        m = meta(s)
+        checks["feed"] = {"ok": not m["stale"], "age_s": m["feed_age_s"]}
+        un = s["unmatched"] / max(1, len(s["trips"]))
+        checks["schedule"] = {"ok": un < 0.02, "unmatched_trips_pct": round(100 * un, 2)}  # rises when the agency publishes a new schedule
+    except HTTPException as e:
+        checks["feed"] = {"ok": False, "error": e.detail}
+    try:
+        checks["engine"] = {"ok": db().stats()["segments"] > 0}
+    except Exception as e:
+        checks["engine"] = {"ok": False, "error": str(e)}
+    ok = all(c["ok"] for c in checks.values())
+    with _mlock:
+        reqs = {p: sum(h[:-1]) for p, h in _hist.items()}
+        tot = {k[0]: 0.0 for k in _count}
+        for k, v in _count.items():
+            tot[k[0]] += v
+    body = {"ok": ok, "checks": checks, "model": MODEL["info"], "refresh_ms": s and s["refresh_ms"],
+            "reports_last_poll": s and len(s["vehicles"]), "duplicates_last_poll": s and s["duplicates"],
+            "instance": {"id": INSTANCE, "uptime_s": round(time.time() - STARTED), "requests": reqs, "totals": tot},
+            "version": os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7] or os.environ.get("VERCEL_DEPLOYMENT_ID", "local")}
+    return JSONResponse(body, 200 if ok else 503, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/metrics")
+def metrics():
+    """Prometheus exposition. Serverless: every counter belongs to one instance, so each series carries its id."""
+    L, seen = [], set()
+    lab = lambda ls: "{" + ",".join(f'{k}="{v}"' for k, v in (*ls, ("instance_id", INSTANCE))) + "}"
+    with _mlock:
+        for (n, ls), v in sorted(_count.items()):
+            if n not in seen:
+                L.append(f"# TYPE {n} counter")
+                seen.add(n)
+            L.append(f"{n}{lab(ls)} {v:g}")
+        L.append("# TYPE ghostbus_http_request_duration_seconds histogram")
+        for p, h in sorted(_hist.items()):
+            c = 0
+            for b, x in zip((*BUCKETS, "+Inf"), h[:-1]):
+                c += x
+                L.append(f"ghostbus_http_request_duration_seconds_bucket{lab((('path', p), ('le', b)))} {c}")
+            L.append(f"ghostbus_http_request_duration_seconds_sum{lab((('path', p),))} {h[-1]:.6f}")
+            L.append(f"ghostbus_http_request_duration_seconds_count{lab((('path', p),))} {c}")
+    f = _feed
+    if "trips" in f:
+        g = {"ghostbus_feed_age_seconds": time.time() - f["feed_ts"], "ghostbus_buses_reporting": len(f["vehicles"]),
+             "ghostbus_trips_predicted": len(f["trips"]), "ghostbus_unmatched_trips": f["unmatched"], "ghostbus_refresh_seconds": f["refresh_ms"] / 1000,
+             "ghostbus_likely_ghosts": sum(t["status"] == "likely_ghost" for t in f["trips"])}
+        for k, v in g.items():
+            L += [f"# TYPE {k} gauge", f"{k}{lab(())} {v:g}"]
+    return PlainTextResponse("\n".join(L) + "\n", headers={"Cache-Control": "no-store"}, media_type="text/plain; version=0.0.4")
 
 
 # ---------------------------------------------------------------- GhostQL on the archive
@@ -225,13 +442,14 @@ def db():
     with _db_lock:
         if _db is None:
             os.environ.setdefault("GHOSTDB_LIB", str(ROOT / "engine" / "libghostdb.so"))
-            from _ghostdb import GhostDB  # noqa: E402  (after GHOSTDB_LIB is set)
-            dst = Path("/tmp/ghostdb")
-            if not dst.exists():
-                import tarfile
+            from _ghostdb import GhostDB  # after GHOSTDB_LIB is set
+            tmp = Path(os.environ.get("GHOSTDB_TMP", "/tmp")) / f"ghostdb-{os.getpid()}"
+            if not (tmp / "ghostdb").exists():
+                part = tmp.with_suffix(".part")  # unpack aside, then rename: never open a half-written snapshot
                 with tarfile.open(ROOT / "data" / "ghostdb.tar") as tf:
-                    tf.extractall("/tmp", filter="data")
-            _db = GhostDB(str(dst))
+                    tf.extractall(part, filter="data")
+                part.rename(tmp)
+            _db = GhostDB(str(tmp / "ghostdb"))
         return _db
 
 
@@ -246,14 +464,14 @@ def query(body: QueryBody):
         raise HTTPException(400, "query must be 1-2000 characters")
     if not sql.lower().startswith(("select", "explain")):
         raise HTTPException(400, "only SELECT and EXPLAIN are allowed")
+    from_db = db()
     from _ghostdb import GhostDBError
     t0 = time.perf_counter()
     try:
-        d = db()
         with _db_lock:
             if sql.lower().startswith("explain"):
-                return {"plan": d.explain(sql[len("explain"):].strip())}
-            r = d.query(sql)
+                return {"plan": from_db.explain(sql[len("explain"):].strip())}
+            r = from_db.query(sql)
     except GhostDBError as e:
         raise HTTPException(400, str(e))
     rows = [[None if (isinstance(x, float) and x != x) else x for x in row] for row in r.rows[:500]]
@@ -264,8 +482,6 @@ def query(body: QueryBody):
 @app.get("/api/archive")
 def archive():
     s = db().stats()
-    out = {k: s[k] for k in ("rows", "blocks", "segments") if k in s}
-    out["encoded_bytes"] = sum(s["column_bytes"].values())
-    out["routes"] = SCHED["routes"]  # route ids in the archive -> rider-facing names
-    return cached(out, s_maxage=3600)
-
+    enc = sum(s["column_bytes"].values())
+    return cached({"rows": s["rows"], "blocks": s["blocks"], "segments": s["segments"], "encoded_bytes": enc,
+                   "bytes_per_sealed_row": round(enc / max(1, s["sealed_rows"]), 2), "routes": ROUTE_NAME}, s_maxage=3600)

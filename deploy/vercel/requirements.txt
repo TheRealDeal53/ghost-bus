@@ -1,4 +1,5 @@
 fastapi==0.165.0
 gtfs-realtime-bindings==3.0.0
 protobuf>=7.34
+numpy>=2,<3
 tzdata

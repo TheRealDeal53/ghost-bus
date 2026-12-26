@@ -1,0 +1,380 @@
+{
+ "test_day": "20261214",
+ "trained_on": [
+  "20261201",
+  "20261202"
+ ],
+ "features": [
+  "h_official",
+  "h_sched",
+  "official_delay",
+  "next_delay",
+  "delay_gain",
+  "obs_delay",
+  "obs_trend",
+  "obs_age",
+  "obs_minus_official",
+  "gps_delay",
+  "gps_minus_official",
+  "off_route_m",
+  "report_age",
+  "dist_km",
+  "dist_next_km",
+  "stops_ahead",
+  "frac_done",
+  "stopped",
+  "at_terminal",
+  "to_departure",
+  "sched_run",
+  "official_speed",
+  "sched_speed",
+  "route_delay",
+  "net_delay",
+  "net_obs_minus_official",
+  "hour_sin",
+  "hour_cos",
+  "lead_delay",
+  "lead_minus_own",
+  "lead_gap_km"
+ ],
+ "test": {
+  "agency_truth": {
+   "10min": {
+    "rows": 237396,
+    "trips": 5210,
+    "official_mae_min": 1.804,
+    "ours_mae_min": 1.556,
+    "official_ci": [
+     1.771,
+     1.837
+    ],
+    "ours_ci": [
+     1.531,
+     1.583
+    ],
+    "improvement_pct": 13.7,
+    "improvement_ci": [
+     12.8,
+     14.6
+    ]
+   },
+   "all": {
+    "rows": 3072910,
+    "trips": 5615,
+    "official_mae_min": 1.908,
+    "ours_mae_min": 1.649,
+    "official_ci": [
+     1.868,
+     1.948
+    ],
+    "ours_ci": [
+     1.618,
+     1.681
+    ],
+    "improvement_pct": 13.6,
+    "improvement_ci": [
+     12.7,
+     14.5
+    ]
+   }
+  },
+  "gps_truth": {
+   "10min": {
+    "rows": 234315,
+    "trips": 5162,
+    "official_mae_min": 1.87,
+    "ours_mae_min": 1.62,
+    "official_ci": [
+     1.835,
+     1.907
+    ],
+    "ours_ci": [
+     1.591,
+     1.651
+    ],
+    "improvement_pct": 13.4,
+    "improvement_ci": [
+     12.5,
+     14.4
+    ]
+   },
+   "all": {
+    "rows": 3033287,
+    "trips": 5563,
+    "official_mae_min": 1.96,
+    "ours_mae_min": 1.7,
+    "official_ci": [
+     1.919,
+     1.999
+    ],
+    "ours_ci": [
+     1.667,
+     1.733
+    ],
+    "improvement_pct": 13.3,
+    "improvement_ci": [
+     12.4,
+     14.1
+    ]
+   }
+  },
+  "both_truths_agree_30s": {
+   "10min": {
+    "rows": 223150,
+    "trips": 5100,
+    "official_mae_min": 1.773,
+    "ours_mae_min": 1.528,
+    "official_ci": [
+     1.742,
+     1.806
+    ],
+    "ours_ci": [
+     1.504,
+     1.552
+    ],
+    "improvement_pct": 13.8,
+    "improvement_ci": [
+     12.9,
+     14.8
+    ]
+   },
+   "all": {
+    "rows": 2888726,
+    "trips": 5487,
+    "official_mae_min": 1.875,
+    "ours_mae_min": 1.621,
+    "official_ci": [
+     1.84,
+     1.911
+    ],
+    "ours_ci": [
+     1.591,
+     1.651
+    ],
+    "improvement_pct": 13.6,
+    "improvement_ci": [
+     12.7,
+     14.4
+    ]
+   }
+  },
+  "by_horizon": [
+   {
+    "from": 0,
+    "to": 2,
+    "rows": 257508,
+    "trips": 5579,
+    "official_mae_min": 0.957,
+    "ours_mae_min": 0.704,
+    "official_ci": [
+     0.914,
+     1.008
+    ],
+    "ours_ci": [
+     0.684,
+     0.728
+    ],
+    "improvement_pct": 26.4,
+    "improvement_ci": [
+     24.4,
+     28.8
+    ]
+   },
+   {
+    "from": 2,
+    "to": 5,
+    "rows": 405845,
+    "trips": 5509,
+    "official_mae_min": 1.259,
+    "ours_mae_min": 1.029,
+    "official_ci": [
+     1.219,
+     1.298
+    ],
+    "ours_ci": [
+     1.009,
+     1.051
+    ],
+    "improvement_pct": 18.2,
+    "improvement_ci": [
+     16.6,
+     19.6
+    ]
+   },
+   {
+    "from": 5,
+    "to": 10,
+    "rows": 625212,
+    "trips": 5404,
+    "official_mae_min": 1.62,
+    "ours_mae_min": 1.385,
+    "official_ci": [
+     1.587,
+     1.655
+    ],
+    "ours_ci": [
+     1.361,
+     1.409
+    ],
+    "improvement_pct": 14.5,
+    "improvement_ci": [
+     13.5,
+     15.6
+    ]
+   },
+   {
+    "from": 10,
+    "to": 15,
+    "rows": 559962,
+    "trips": 5186,
+    "official_mae_min": 1.96,
+    "ours_mae_min": 1.705,
+    "official_ci": [
+     1.924,
+     2.0
+    ],
+    "ours_ci": [
+     1.674,
+     1.735
+    ],
+    "improvement_pct": 13.0,
+    "improvement_ci": [
+     12.2,
+     13.8
+    ]
+   },
+   {
+    "from": 15,
+    "to": 20,
+    "rows": 486287,
+    "trips": 4880,
+    "official_mae_min": 2.24,
+    "ours_mae_min": 1.971,
+    "official_ci": [
+     2.19,
+     2.293
+    ],
+    "ours_ci": [
+     1.927,
+     2.011
+    ],
+    "improvement_pct": 12.0,
+    "improvement_ci": [
+     11.2,
+     12.9
+    ]
+   },
+   {
+    "from": 20,
+    "to": 30,
+    "rows": 738096,
+    "trips": 4543,
+    "official_mae_min": 2.584,
+    "ours_mae_min": 2.289,
+    "official_ci": [
+     2.528,
+     2.648
+    ],
+    "ours_ci": [
+     2.242,
+     2.347
+    ],
+    "improvement_pct": 11.4,
+    "improvement_ci": [
+     10.4,
+     12.3
+    ]
+   }
+  ],
+  "rider_view_10min": {
+   "official": {
+    "within_1_min_pct": 38.0,
+    "within_2_min_pct": 66.7,
+    "p90_error_min": 3.7,
+    "bus_came_2min_before_eta_pct": 15.8
+   },
+   "ours": {
+    "within_1_min_pct": 42.4,
+    "within_2_min_pct": 72.6,
+    "p90_error_min": 3.19,
+    "bus_came_2min_before_eta_pct": 11.6
+   }
+  },
+  "baselines_10min_mae": {
+   "official": 1.804,
+   "official + constant offset": 1.808,
+   "official + offset per horizon": 1.805,
+   "schedule + current delay": 1.777,
+   "ours": 1.556
+  },
+  "range_80": {
+   "coverage_pct": 79.4,
+   "median_width_min": 5.32,
+   "by_horizon": [
+    {
+     "from": 0,
+     "to": 2,
+     "coverage_pct": 78.6,
+     "median_width_min": 2.01
+    },
+    {
+     "from": 2,
+     "to": 5,
+     "coverage_pct": 79.0,
+     "median_width_min": 3.09
+    },
+    {
+     "from": 5,
+     "to": 10,
+     "coverage_pct": 79.0,
+     "median_width_min": 4.23
+    },
+    {
+     "from": 10,
+     "to": 15,
+     "coverage_pct": 79.4,
+     "median_width_min": 5.31
+    },
+    {
+     "from": 15,
+     "to": 20,
+     "coverage_pct": 79.6,
+     "median_width_min": 6.17
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "coverage_pct": 79.9,
+     "median_width_min": 7.27
+    }
+   ]
+  },
+  "importance_pct": {
+   "frac_done": 19.7,
+   "gps_minus_official": 9.7,
+   "dist_next_km": 5.2,
+   "h_official": 4.1,
+   "official_delay": 4.0,
+   "hour_cos": 4.0,
+   "route_delay": 4.0,
+   "net_delay": 3.5,
+   "lead_delay": 3.4,
+   "off_route_m": 3.3,
+   "official_speed": 3.2,
+   "at_terminal": 3.1
+  }
+ },
+ "production_model": {
+  "trained_on": [
+   "20261201",
+   "20261202",
+   "20261214"
+  ],
+  "calibrated_on": "20261214",
+  "exported": "2026-12-26",
+  "features": 31,
+  "trees": 490
+ },
+ "numpy_vs_xgboost_max_gap_min": 4.460199390265984e-06,
+ "prospective": {}
+}
