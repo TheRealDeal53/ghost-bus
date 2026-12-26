@@ -35,3 +35,36 @@ def test_pairs_in_time_order_poison_set_aside_orphan_dropped(tmp_path, monkeypat
     assert (tmp_path / "vp_1150.pb").read_bytes() == b"bad"
     assert list(p.pending) == [b"1210"]
     assert (m.poison._value.get() - before[0], m.orphans._value.get() - before[1]) == (1, 1)
+
+
+def test_two_services_starting_together_download_the_schedule_once(tmp_path, monkeypatch):
+    """Regression: on a fresh volume the producer and the rider service read each other's half-written files."""
+    import io
+    import threading
+    import time
+    import zipfile
+
+    import requests
+
+    from ghostbus.gtfs_static import GTFS
+    buf, calls, errors = io.BytesIO(), [], []
+    with zipfile.ZipFile(buf, "w") as z:
+        for n in ("trips.txt", "stop_times.txt"):
+            z.writestr(n, n * 1000)
+
+    def slow_get(*a, **k):
+        calls.append(1)
+        time.sleep(.1)
+        return types.SimpleNamespace(content=buf.getvalue(), raise_for_status=lambda: None)
+
+    def start():
+        try:
+            GTFS.download(tmp_path, only_if_missing=True)
+            assert (tmp_path / "gtfs" / "stop_times.txt").stat().st_size == 14000
+        except Exception as e:
+            errors.append(e)
+
+    monkeypatch.setattr(requests, "get", slow_get)
+    ts = [threading.Thread(target=start) for _ in range(6)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert not errors and len(calls) == 1

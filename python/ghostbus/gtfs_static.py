@@ -3,6 +3,7 @@ service calendars. Parsed once with pandas and cached as numpy arrays."""
 from __future__ import annotations
 
 import datetime as dt
+import os
 import pickle
 import zipfile
 from dataclasses import dataclass
@@ -51,18 +52,35 @@ class GTFS:
                 self._shape_cache = {}
                 return
         self._load()
-        with open(cache, "wb") as f:
+        tmp = cache.with_name(f"{cache.name}.{os.getpid()}")
+        with open(tmp, "wb") as f:
             data = {k: v for k, v in self.__dict__.items() if not k.startswith("_shape_cache") and k != "root"}
             pickle.dump({"version": CACHE_VERSION, "data": data}, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, cache)  # another process may be reading the old one
 
     @staticmethod
-    def download(dest: Path = DATA / "static") -> None:
+    def download(dest: Path = DATA / "static", only_if_missing: bool = False) -> None:
+        """Safe to call from several processes sharing `dest`: one downloads at a time, and files appear
+        whole. trips.txt comes last, so its presence means the schedule is complete."""
+        import fcntl
+        import tempfile
+
         import requests
 
-        dest.mkdir(parents=True, exist_ok=True)
-        z = dest / "google_transit.zip"
-        z.write_bytes(requests.get(GTFS_URL, timeout=60).content)
-        zipfile.ZipFile(z).extractall(dest / "gtfs")
+        (dest / "gtfs").mkdir(parents=True, exist_ok=True)
+        with open(dest / ".download.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if only_if_missing and (dest / "gtfs" / "trips.txt").exists():
+                return
+            r = requests.get(GTFS_URL, timeout=60)
+            r.raise_for_status()
+            with tempfile.TemporaryDirectory(dir=dest) as tmp:
+                z = Path(tmp) / "google_transit.zip"
+                z.write_bytes(r.content)
+                zipfile.ZipFile(z).extractall(Path(tmp) / "gtfs")
+                for f in sorted((Path(tmp) / "gtfs").iterdir(), key=lambda f: f.name == "trips.txt"):
+                    os.replace(f, dest / "gtfs" / f.name)
+                os.replace(z, dest / z.name)
 
     def _load(self) -> None:
         r = self.root

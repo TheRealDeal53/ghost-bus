@@ -4,6 +4,7 @@
 # PostGIS for map-matching analysis (ghostbus geomatch --dsn ...).
 services:
   kafka:
+    restart: unless-stopped
     image: apache/kafka:3.9.1
     environment:
       KAFKA_NODE_ID: 1
@@ -25,23 +26,27 @@ services:
     ports: ["54330:5432"]
 
   producer:
+    restart: unless-stopped
     build: {context: ., target: app}
     command: ["python", "-m", "ghostbus.ingest", "produce", "--bootstrap", "kafka:9092"]
     volumes: ["ghostbus-data:/app/data"]
     depends_on: {kafka: {condition: service_healthy}}
 
   service:
+    restart: unless-stopped
     build: {context: ., target: app}
     ports: ["8000:8000"]
     volumes: ["ghostbus-data:/app/data"]
     depends_on: {kafka: {condition: service_healthy}}
 
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v3.5.0
     ports: ["9090:9090"]
     volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro"]
 
   grafana:   # http://localhost:3000, no login needed to look
+    restart: unless-stopped
     image: grafana/grafana:12.1.1
     ports: ["3000:3000"]
     environment: {GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer, GF_AUTH_DISABLE_LOGIN_FORM: "true"}
