@@ -1,0 +1,17 @@
+{
+ "snapshots": 60,
+ "consumer_kill_9": 12,
+ "poison_messages": 1,
+ "orphan_half_pairs": 1,
+ "rows_clean": 29408,
+ "rows_after_chaos": 29408,
+ "identical": true,
+ "exit_codes": [
+  0,
+  0
+ ],
+ "final_lag": [
+  0,
+  0
+ ]
+}

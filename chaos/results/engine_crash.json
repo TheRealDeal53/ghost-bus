@@ -1,0 +1,13 @@
+{
+ "kill_9": 60,
+ "rows_written": 845130,
+ "acknowledged_rows_lost": 0,
+ "corrupt_reopens": 0,
+ "recovery_ms_p50": 6.1,
+ "recovery_ms_max": 14.7,
+ "damaged_logs": {
+  "cut": 20,
+  "bit_flip": 20
+ },
+ "damaged_log_failures": 0
+}

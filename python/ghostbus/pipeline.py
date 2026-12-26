@@ -12,6 +12,7 @@ from .db import GhostDB
 from .geo import haversine_m
 from .ghosts import GhostTracker
 from .gtfs_static import GTFS
+from .nowcast import plausible
 from .realtime import TripPred, VehiclePos, parse_trip_updates, parse_vehicle_positions
 from .store import Store
 
@@ -33,13 +34,27 @@ class Pipeline:
         self.tracker = GhostTracker(gtfs, store)
         self.latest_tu: dict[str, TripPred] = {}
         self.last_fix: dict[str, _Fix] = {}
-        for r in store.q("SELECT vehicle, ts, lat, lon, speed, trip_id FROM vehicle_last"):
+        for r in store.q("SELECT vehicle, ts, lat, lon, speed, trip_id FROM vehicle_last WHERE lat IS NOT NULL"):
             self.last_fix[r["vehicle"]] = _Fix(r["ts"], r["lat"], r["lon"], r["speed"], r["trip_id"])
+        self._recover_from_db()
         self.checkpoint_every_s = checkpoint_every_s
         self._last_checkpoint = time.time()
         self.rows_written = 0
         self.dupes = 0
         self.no_fix = 0
+
+    def _recover_from_db(self) -> None:
+        """The table itself says what is already stored. vehicle_last is written after the rows,
+        so a crash in between leaves it behind; trusting it alone would store a redelivered
+        snapshot twice."""
+        for veh, ts in self.db.query("SELECT vehicle, max(ts) FROM positions GROUP BY vehicle").rows:
+            f = self.last_fix.get(veh)
+            if f is not None and f.ts * 1000 >= ts:
+                continue
+            q = str(veh).replace("'", "''")
+            lat, lon, speed, trip = self.db.query(
+                f"SELECT lat, lon, speed, trip FROM positions WHERE vehicle = '{q}' AND ts = {ts} LIMIT 1").rows[0]
+            self.last_fix[veh] = _Fix(ts // 1000, lat, lon, None if speed is None or speed != speed else speed, trip)
 
     # ------------------------------------------------------------------ signal processing
     def _speed(self, v: VehiclePos) -> float | None:
@@ -87,8 +102,8 @@ class Pipeline:
         self.last_header_ts = header_ts
         rows = []
         for v in vps:
-            if abs(v.lat) < 1e-6 and abs(v.lon) < 1e-6:
-                self.no_fix += 1  # feed reports 0,0 for vehicles without a GPS fix
+            if not plausible(v.lat, v.lon):
+                self.no_fix += 1  # the feed reports 0,0 (and sometimes NaN) for vehicles without a GPS fix
                 continue
             prev = self.last_fix.get(v.vehicle)
             if prev is not None and v.ts <= prev.ts:

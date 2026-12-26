@@ -4,9 +4,10 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const fmt = (n) => (n == null ? "–" : n.toLocaleString());
 const now = () => Date.now() / 1000;
 const mins = (t) => Math.max(0, Math.round((t - now()) / 60));
+const inMin = (t) => (mins(t) ? `${mins(t)} min` : "now");
 const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });
 const ago = (t) => { const s = Math.max(0, Math.round(now() - t)); return s < 90 ? `${s}s ago` : `${Math.round(s / 60)} min ago`; };
-const range = (a, b) => { const x = mins(a), y = mins(b); return x === y ? `${x} min` : `${x}–${y} min`; };
+const range = (a, b) => { const x = mins(a), y = mins(b); return x === y ? (x ? `${x} min` : "now") : `${x}–${y} min`; };
 async function getJSON(url, opts) {
   const r = await fetch(url, opts); const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong. Try again in a moment.");
@@ -62,7 +63,7 @@ async function showBus(p, at) {
     setPath(lines([t.path]));
     popup.setHTML(`<div class="pop"><b>${esc(t.route)}</b> ${esc(t.headsign)}<br><small>Bus ${esc(p.id)} · GPS ${t.report_ts ? ago(t.report_ts) : "–"} · ${lateText(t)}</small>${
       t.stops.length ? `<table><thead><tr><th>Next stops</th><th class="num">Ours</th><th class="num">Official</th></tr></thead><tbody>${t.stops.slice(0, 5).map((s) =>
-        `<tr><td>${esc(s.name)}</td><td class="num"><b>${s.ours ? mins(s.ours) + " min" : "–"}</b></td><td class="num">${mins(s.official)} min</td></tr>`).join("")}</tbody></table>` : ""}</div>`);
+        `<tr><td>${esc(s.name)}</td><td class="num"><b>${s.ours ? inMin(s.ours) : "–"}</b></td><td class="num">${inMin(s.official)}</td></tr>`).join("")}</tbody></table>` : ""}</div>`);
   } catch { /* the trip just ended: the basic popup is still right */ }
 }
 function lateText(t) {
@@ -70,7 +71,7 @@ function lateText(t) {
   const m = t.delay_min; return m == null ? "" : m > 1 ? `${m} min late` : m < -1 ? `${-m} min early` : "on time";
 }
 async function loadRoute() {
-  const n = ++routeReq; routeFilter = $("route").value.trim().toLowerCase(); $("clear").hidden = !routeFilter;
+  const n = ++routeReq; openTrip = null; popup?.remove(); routeFilter = $("route").value.trim().toLowerCase(); $("clear").hidden = !routeFilter;
   map?.getSource("veh")?.setData(vehData());
   if (!routeFilter) { setPath(empty); return; }
   try {
@@ -135,9 +136,9 @@ function drawArrivals() {
   const isSaved = store.get().some((s) => s[0] === d.stop_id);
   const rows = d.arrivals.filter((a) => (a.ours ?? a.official) > now() - 45).slice(0, 10).map((a) => {
     let eta, sub, badge;
-    if (a.status === "tracked" && a.ours) { eta = `<div class="eta">${mins(a.ours)} min</div>`; sub = `likely ${range(a.early, a.late)}<br>official ${mins(a.official)} min`; }
+    if (a.status === "tracked" && a.ours) { eta = `<div class="eta">${inMin(a.ours)}</div>`; sub = `likely ${range(a.early, a.late)}<br>official ${inMin(a.official)}`; }
     else if (a.status === "likely_ghost" || a.status === "canceled") { eta = `<div class="eta gone">${mins(a.official)} min</div>`; sub = "official time"; }
-    else { eta = `<div class="eta un">${mins(a.official)} min</div>`; sub = "official time"; }
+    else { eta = `<div class="eta un">${inMin(a.official)}</div>`; sub = "official time"; }
     if (a.status === "tracked") { const quiet = now() - a.report_ts > 300; badge = quiet ? `<span class="badge b-late">GPS quiet for ${Math.round((now() - a.report_ts) / 60)} min</span>` : `<span class="badge b-ok">bus on GPS</span> <small>${lateText(a)} · seen ${ago(a.report_ts)}</small>`; }
     else badge = { likely_ghost: '<span class="badge b-ghost">likely ghost</span> <small>no bus on this trip</small>', canceled: '<span class="badge b-bad">canceled</span>', late_start: '<span class="badge b-late">starting late</span> <small>its bus is on an earlier trip</small>' }[a.status] || '<span class="badge">not started yet</span>';
     return `<div class="arr"><div><span class="rt">${esc(a.route)}</span> <span class="hs">${esc(a.headsign)}</span></div>${eta}<div>${badge}</div><small class="rng">${sub}</small></div>`;

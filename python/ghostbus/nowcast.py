@@ -149,6 +149,11 @@ def features(b: Bus, ctx: dict, horizon_s: float = HORIZON_S) -> tuple[np.ndarra
     return k, X
 
 
+def plausible(lat: float, lon: float) -> bool:
+    """Inside the service area. False for 0,0 and for NaN, both of which the feed sends for 'no fix'."""
+    return 46.8 < lat < 48.4 and -123.2 < lon < -121.0
+
+
 def parse(vp_bytes: bytes, tu_bytes: bytes):
     """Decode both feeds once: (vp time, tu time, vehicles by id, trip updates)."""
     from google.transit import gtfs_realtime_pb2 as rt
@@ -158,7 +163,7 @@ def parse(vp_bytes: bytes, tu_bytes: bytes):
     veh = {}
     for e in vp.entity:
         v = e.vehicle
-        if e.HasField("vehicle") and not (v.position.latitude == 0 and v.position.longitude == 0):
+        if e.HasField("vehicle") and plausible(v.position.latitude, v.position.longitude):
             veh[v.vehicle.id or e.id] = {
                 "id": v.vehicle.id or e.id, "lat": v.position.latitude, "lon": v.position.longitude,
                 "trip": v.trip.trip_id or None, "start_date": v.trip.start_date or None, "route": v.trip.route_id or None,
