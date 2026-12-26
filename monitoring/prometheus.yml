@@ -1,0 +1,10 @@
+global: {scrape_interval: 15s, evaluation_interval: 15s}
+rule_files: [/etc/prometheus/alerts.yml]
+scrape_configs:
+  - job_name: pipeline
+    static_configs: [{targets: ["service:8000"]}]
+  - job_name: site   # the public deployment; each scrape reaches one serverless instance, so use its gauges, not its counters
+    scheme: https
+    metrics_path: /api/metrics
+    scrape_interval: 60s
+    static_configs: [{targets: ["ghost-bus-one.vercel.app"]}]

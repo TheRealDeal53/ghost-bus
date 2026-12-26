@@ -32,6 +32,16 @@ jobs:
       - run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release -DGHOSTDB_NATIVE=OFF && cmake --build engine/build --target ghostdb -j4
       - run: pip install -q -r deploy/vercel/requirements.txt pytest httpx prometheus-client xgboost pandas requests
       - run: python deploy/prepare.py
-      - run: PYTHONPATH=python python -m pytest -q python/tests/test_live_api.py
+      - run: PYTHONPATH=python python -m pytest -q python/tests/test_live_api.py python/tests/test_ingest.py
       - name: kill -9 the engine 40 times while it writes
         run: python chaos/engine_crash.py 40
+  stack:
+    name: whole stack on live data
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build kafka producer service prometheus grafana
+      - run: python3 scripts/e2e.py
+      - if: failure()
+        run: docker compose ps -a; docker compose logs --tail 60

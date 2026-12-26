@@ -9,7 +9,7 @@ description = "Ghost-trip detection, incident-aware arrival prediction and a C++
 requires-python = ">=3.10"
 dependencies = [  # core: archive, ingest, rider service, prediction (ONNX), ghost trips
   "numpy", "pandas", "scipy", "requests", "protobuf>=7", "gtfs-realtime-bindings", "kafka-python",
-  "psycopg[binary]", "fastapi", "uvicorn", "onnxruntime", "pyarrow",
+  "psycopg[binary]", "fastapi", "uvicorn", "onnxruntime", "pyarrow", "prometheus-client",
 ]
 
 [project.optional-dependencies]

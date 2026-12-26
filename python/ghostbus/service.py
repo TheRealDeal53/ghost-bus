@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from . import DATA
@@ -87,32 +87,29 @@ class State:
 
 
 def ingest_loop(st: State, source: str, bootstrap: str, speed: float, stop: threading.Event):
-    from .ingest import snapshots
+    from .ingest import metrics, snapshots, store_snapshot
 
     if source == "kafka":
         from kafka import KafkaConsumer
 
-        from .ingest import TOPIC_TU, TOPIC_VP
+        from .ingest import TOPIC_TU, TOPIC_VP, Pairer, metrics
 
         c = KafkaConsumer(TOPIC_VP, TOPIC_TU, bootstrap_servers=bootstrap, group_id="ghostbus-api",
                           auto_offset_reset="latest", max_partition_fetch_bytes=16 << 20)
-        pending: dict = {}
+        pairs = Pairer()
         while not stop.is_set():
-            for tp, msgs in c.poll(timeout_ms=1000).items():
+            for msgs in c.poll(timeout_ms=1000).values():
                 for m in msgs:
-                    pending.setdefault(m.key, {})["vp" if m.topic == TOPIC_VP else "tu"] = m.value
-            for key in sorted(k for k, v in pending.items() if len(v) == 2):
-                v = pending.pop(key)
-                with st.lock:
-                    st.pipeline.on_snapshot(v["vp"], v["tu"])
-                    st.snapshots += 1
+                    pairs.add(m.key, "vp" if m.topic == TOPIC_VP else "tu", m.value)
+            with st.lock:
+                st.snapshots += pairs.store_ready(st.pipeline, metrics())
         return
     for t, vp, tu in snapshots(source == "replay", 30.0, speed):
         if stop.is_set():
             break
         try:
             with st.lock:
-                st.pipeline.on_snapshot(vp, tu)
+                store_snapshot(st.pipeline, metrics(), str(t).encode(), {"vp": vp, "tu": tu})
                 st.snapshots += 1
         except Exception as e:  # keep serving even if one snapshot is bad
             st.last_error = repr(e)
@@ -129,6 +126,14 @@ def create_app(st: State) -> FastAPI:
     @app.get("/health")
     def health():
         return {"ok": True, "snapshots": st.snapshots, "error": st.last_error, **st.feed_status()}
+
+    @app.get("/metrics", include_in_schema=False)
+    def prometheus():
+        from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+        from .ingest import metrics
+        metrics()
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     @app.get("/stops")
     def stops(q: str, limit: int = 10):

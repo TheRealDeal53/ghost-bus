@@ -1,0 +1,54 @@
+{
+ "note": "One server process on a laptop (Apple M4, on battery), a random stop every request, no cache in front, load generator on the same machine. Requests start on a fixed schedule even when earlier ones are slow, so stalls count in full. Feed refreshes happened during the run.",
+ "tool": "k6, constant arrival rate",
+ "rows": [
+  {
+   "name": "50 requests/s",
+   "offered": 50,
+   "achieved": 50.1,
+   "p50": 4.2,
+   "p95": 10.4,
+   "p99": 13.6,
+   "max": 21.9,
+   "requests": 651,
+   "error_pct": 0,
+   "dropped": 0
+  },
+  {
+   "name": "100 requests/s",
+   "offered": 100,
+   "achieved": 100.1,
+   "p50": 3.0,
+   "p95": 6.0,
+   "p99": 9.3,
+   "max": 42.9,
+   "requests": 1301,
+   "error_pct": 0,
+   "dropped": 0
+  },
+  {
+   "name": "200 requests/s",
+   "offered": 200,
+   "achieved": 200.0,
+   "p50": 2.1,
+   "p95": 3.0,
+   "p99": 8.5,
+   "max": 35.6,
+   "requests": 2600,
+   "error_pct": 0,
+   "dropped": 0
+  },
+  {
+   "name": "400 requests/s",
+   "offered": 400,
+   "achieved": 400.1,
+   "p50": 1.6,
+   "p95": 125.6,
+   "p99": 341.7,
+   "max": 1023.5,
+   "requests": 5201,
+   "error_pct": 0,
+   "dropped": 0
+  }
+ ]
+}

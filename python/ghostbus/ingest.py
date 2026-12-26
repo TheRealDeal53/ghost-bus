@@ -22,6 +22,7 @@ import logging
 import signal
 import sys
 import time
+from functools import lru_cache
 
 from . import DATA
 
@@ -95,10 +96,10 @@ def _open_pipeline(a):
 
 
 class Metrics:
-    """Prometheus metrics of the pipeline, served on --metrics-port (0 = off)."""
+    """Prometheus metrics of the pipeline."""
 
-    def __init__(self, port: int):
-        from prometheus_client import Counter, Gauge, Histogram, start_http_server
+    def __init__(self):
+        from prometheus_client import Counter, Gauge, Histogram
         self.snapshots = Counter("ghostbus_ingest_snapshots_total", "snapshots stored")
         self.rows = Counter("ghostbus_ingest_rows_total", "new positions stored")
         self.dupes = Counter("ghostbus_ingest_duplicates_total", "repeated vehicle reports discarded")
@@ -109,8 +110,6 @@ class Metrics:
         self.feed_time = Gauge("ghostbus_ingest_feed_timestamp_seconds", "agency timestamp of the newest stored snapshot")
         self.db_bytes_per_row = Gauge("ghostbus_db_encoded_bytes_per_row", "compressed bytes per sealed row")
         self.db_rows = Gauge("ghostbus_db_rows", "rows in GhostDB")
-        if port:
-            start_http_server(port)
 
 
 def store_snapshot(pipe, m: Metrics, key: bytes, v: dict[str, bytes], deadletter=DATA / "deadletter") -> int:
@@ -138,21 +137,52 @@ def store_snapshot(pipe, m: Metrics, key: bytes, v: dict[str, bytes], deadletter
     return n
 
 
+@lru_cache(maxsize=1)
+def metrics() -> Metrics:
+    """One set per process: a Prometheus metric can be registered only once."""
+    return Metrics()
+
+
 ORPHAN_AFTER_S = 120  # a half whose partner is this much older than the newest complete snapshot is not coming
+
+
+class Pairer:
+    """Joins the two halves of a snapshot, which travel on different topics."""
+
+    def __init__(self):
+        self.pending: dict[bytes, dict[str, bytes]] = {}
+
+    def add(self, key: bytes, kind: str, value: bytes) -> None:
+        self.pending.setdefault(key, {})[kind] = value
+
+    def store_ready(self, pipe, m: Metrics) -> int:
+        """Store every complete snapshot, oldest first, and give up on halves whose partner is not coming."""
+        done = n = 0
+        for key in sorted(k for k, v in self.pending.items() if len(v) == 2):
+            rows = store_snapshot(pipe, m, key, self.pending.pop(key))
+            done, n = max(done, int(key)), n + 1
+            log.info("snapshot %s: %d new positions", key.decode(), rows)
+        for key in [k for k in self.pending if int(k) < done - ORPHAN_AFTER_S]:
+            log.warning("snapshot %s: only the %s half arrived; dropped", key.decode(), *self.pending.pop(key))
+            m.orphans.inc()
+        return n
 
 
 def consume(a) -> None:
     from kafka import KafkaConsumer
 
     db, pipe = _open_pipeline(a)
-    m = Metrics(a.metrics_port)
+    m = metrics()
+    if a.metrics_port:
+        from prometheus_client import start_http_server
+        start_http_server(a.metrics_port)
     # The table has a single writer, so this is always the same group member: a static id lets a restarted
     # consumer take its partitions back at once instead of waiting for the dead one to time out.
     c = KafkaConsumer(a.topic_vp, a.topic_tu, bootstrap_servers=a.bootstrap, group_id=a.group,
                       group_instance_id=f"{a.group}-writer", enable_auto_commit=False, auto_offset_reset="earliest",
                       max_partition_fetch_bytes=16 * 1024 * 1024, fetch_max_bytes=64 * 1024 * 1024)
     stop = _stop_flag()
-    pending: dict[bytes, dict[str, bytes]] = {}
+    pairs = Pairer()
     idle_since = time.time()
     while not stop["v"]:
         batch = c.poll(timeout_ms=1000)
@@ -163,18 +193,11 @@ def consume(a) -> None:
                 break
             continue
         idle_since = time.time()
-        for tp, msgs in batch.items():
+        for msgs in batch.values():
             for msg in msgs:
-                pending.setdefault(msg.key, {})["vp" if msg.topic == a.topic_vp else "tu"] = msg.value
-        done = 0
-        for key in sorted(k for k, v in pending.items() if len(v) == 2):
-            n = store_snapshot(pipe, m, key, pending.pop(key))
-            done = max(done, int(key))
-            log.info("snapshot %s: %d new positions", key.decode(), n)
-        for key in [k for k in pending if int(k) < done - ORPHAN_AFTER_S]:
-            log.warning("snapshot %s: only the %s half arrived; dropped", key.decode(), *pending.pop(key))
-            m.orphans.inc()
-        if not pending:
+                pairs.add(msg.key, "vp" if msg.topic == a.topic_vp else "tu", msg.value)
+        pairs.store_ready(pipe, m)
+        if not pairs.pending:
             c.commit()  # everything polled so far is durable in GhostDB's WAL
     db.checkpoint()
     c.close()

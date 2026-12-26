@@ -1,0 +1,22 @@
+groups:
+  - name: ghostbus
+    rules:
+      - alert: PipelineDown
+        expr: up{job="pipeline"} == 0
+        for: 2m
+        annotations: {summary: "The rider service is not answering"}
+      - alert: IngestStalled
+        expr: time() - ghostbus_ingest_feed_timestamp_seconds > 180
+        for: 2m
+        annotations: {summary: "No new snapshot stored for {{ $value | humanizeDuration }}: producer, broker or agency feed"}
+      - alert: DeadLetters
+        expr: increase(ghostbus_ingest_dead_letters_total[15m]) > 0
+        annotations: {summary: "Snapshots that could not be decoded are in data/deadletter"}
+      - alert: SlowSnapshots
+        expr: histogram_quantile(0.95, sum by (le) (rate(ghostbus_ingest_snapshot_seconds_bucket[10m]))) > 5
+        for: 10m
+        annotations: {summary: "Processing a snapshot takes over 5 s at p95; they arrive every 30 s"}
+      - alert: ScheduleOutOfDate
+        expr: ghostbus_unmatched_trips / ghostbus_trips_predicted > 0.02
+        for: 15m
+        annotations: {summary: "Over 2% of live trips are missing from the schedule: rebuild it (python -m ghostbus.schedpack)"}
