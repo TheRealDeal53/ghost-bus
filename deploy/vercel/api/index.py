@@ -42,6 +42,7 @@ from _trees import predict  # noqa: E402
 VP_URL = os.environ.get("VP_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-prod/vehiclepositions.pb")
 TU_URL = os.environ.get("TU_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-prod/tripupdates.pb")
 FEED_TTL_S = float(os.environ.get("FEED_TTL_S", 20))
+SERVE_WHILE_REFRESHING_S = 45  # answer from the last snapshot up to this old while a new one is fetched
 STALE_FEED_S = 90       # shown as stale
 UNUSABLE_FEED_S = 600   # an outage longer than this returns 503 instead of old data
 GRACE_S = 600           # same rules as the batch ghost-trip analysis in the repo
@@ -175,19 +176,48 @@ def _refresh() -> dict:
             "by_trip": {t_["trip"]: t_ for t_ in trips}}
 
 
-def snapshot() -> dict:
+def _refresh_or_keep() -> None:
+    """Replace _feed; on failure keep the last good one, or raise once that is too old. Caller holds _lock."""
     global _feed
-    with _lock:
-        if time.time() - _feed["at"] < FEED_TTL_S and "trips" in _feed:
-            return _feed
-        try:
-            _feed = _refresh()
-        except Exception as e:
-            inc("ghostbus_feed_fallback_total", reason=type(e).__name__)
-            if "trips" not in _feed or time.time() - _feed["feed_ts"] > UNUSABLE_FEED_S:
-                raise HTTPException(503, "The agency's live feed is unavailable right now.", headers={"Retry-After": "30"})
-            _feed["at"] = time.time() - FEED_TTL_S + 5  # keep the last good snapshot; retry in 5 s
+    try:
+        _feed = _refresh()
+    except Exception as e:
+        inc("ghostbus_feed_fallback_total", reason=type(e).__name__)
+        if "trips" not in _feed or time.time() - _feed["feed_ts"] > UNUSABLE_FEED_S:
+            raise HTTPException(503, "The agency's live feed is unavailable right now.", headers={"Retry-After": "30"})
+        _feed["at"] = time.time() - FEED_TTL_S + 5  # retry in 5 s
+
+
+def _refresh_in_background() -> None:
+    try:
+        _refresh_or_keep()
+    except HTTPException:
+        pass  # the next request finds the snapshot too old and reports it
+    finally:
+        _lock.release()
+
+
+def snapshot() -> dict:
+    """The current state of the network. One caller refreshes it; nobody else waits for the agency."""
+    s, age = _feed, time.time() - _feed["at"]
+    if "trips" in s:
+        if age < FEED_TTL_S:
+            return s
+        if age < SERVE_WHILE_REFRESHING_S:
+            if _lock.acquire(blocking=False):
+                threading.Thread(target=_refresh_in_background, daemon=True).start()
+            return s
+    # Nothing recent enough to show. The timeout covers a refresh that was frozen with its serverless instance.
+    if not _lock.acquire(timeout=5 if "trips" in s and time.time() - s["feed_ts"] < UNUSABLE_FEED_S else 25):
+        if "trips" in s:
+            return s
+        raise HTTPException(503, "The agency's live feed is unavailable right now.", headers={"Retry-After": "30"})
+    try:
+        if "trips" not in _feed or time.time() - _feed["at"] >= FEED_TTL_S:
+            _refresh_or_keep()
         return _feed
+    finally:
+        _lock.release()
 
 
 def meta(s: dict) -> dict:

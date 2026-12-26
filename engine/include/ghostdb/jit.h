@@ -22,7 +22,7 @@ class JitCompiler {
  public:
   JitCompiler();
   ~JitCompiler();
-  // Returns nullptr (and sets *err) if compilation fails.
+  // Returns nullptr (and sets *err) if compilation fails; the executor then interprets the filter.
   FilterKernel get(const Plan& plan, std::string* err);
   double last_compile_ms() const { return last_compile_ms_; }
   size_t cache_size() const;

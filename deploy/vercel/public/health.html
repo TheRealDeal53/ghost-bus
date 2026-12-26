@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System health · Ghost Bus</title>
+<meta name="description" content="Live health of Ghost Bus: feed freshness, latency, prediction accuracy over time, and what happened when it was broken on purpose.">
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 23V12a7 7 0 0 1 14 0v11l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z" fill="var(--bg)"/><circle cx="13.5" cy="13" r="1.6" fill="currentColor"/><circle cx="18.5" cy="13" r="1.6" fill="currentColor"/></svg>Ghost Bus</a>
+  <nav><span class="pill" id="state"><span class="dot"></span><span>checking…</span></span><a href="/">Live</a><a href="/health" aria-current="page">System health</a><a href="https://github.com/TheRealDeal53/ghost-bus">Source</a></nav>
+</header>
+<div class="intro"><h1>System health</h1><p>What the live system is doing now, how accurate it has been, and how it behaves when things break.</p></div>
+
+<div class="stats" id="now"></div>
+
+<section class="block"><h2>Accuracy on the live site</h2>
+  <p class="sub">Every few hours an independent job records what this site predicts about 10 minutes ahead, then watches when those buses really arrive. <span id="mon"></span></p>
+  <div class="grid even" style="margin-top:0">
+    <div class="card"><h2>Average arrival error</h2><p class="sub">Minutes, lower is better.</p><div class="chart" id="c-mae"></div></div>
+    <div class="card"><h2>Buses arriving inside the predicted range</h2><p class="sub">Percent. The target is 80.</p><div class="chart" id="c-cov"></div></div>
+    <div class="card"><h2>Response time, uncached</h2><p class="sub">Milliseconds for a stop's arrivals, measured from a GitHub server.</p><div class="chart" id="c-lat"></div></div>
+    <div class="card"><h2>Age of the agency's data</h2><p class="sub">Seconds between a feed's timestamp and our poll. Over 90 the site calls it stale.</p><div class="chart" id="c-age"></div></div>
+  </div>
+  <details style="margin-top:12px"><summary class="muted">Show the numbers</summary><div class="card scroll" style="margin-top:8px" id="tbl"></div></details>
+</section>
+
+<section class="block"><h2>Accuracy by how far ahead</h2><p class="sub" id="offl"></p><div class="card scroll" id="hor"></div></section>
+<section class="block"><h2>Load</h2><p class="sub" id="loadsub"></p><div class="card scroll" id="load"></div></section>
+<section class="block"><h2>Broken on purpose</h2><p class="sub">Each fault is injected by a script in the repository, and the outcome is checked automatically.</p><div class="card scroll" id="chaos"></div></section>
+<section class="block"><h2>This server instance</h2><p class="sub">The site runs on short-lived serverless instances; these counters belong to the one that answered you. The same data is at <a href="/api/metrics">/api/metrics</a> in Prometheus format.</p><div class="card scroll" id="inst"></div></section>
+<footer><p>Built by Pravanram Vijayabarath · <a href="https://github.com/TheRealDeal53/ghost-bus">source code</a></p></footer>
+</div>
+<script src="/health.js" defer></script>
+</body></html>

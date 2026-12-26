@@ -196,6 +196,27 @@ def test_outage_does_not_hammer_the_agency(w):
     assert w.hits - h <= 2
 
 
+def test_nobody_waits_for_a_slow_agency(w):
+    """Found by the load test: every refresh used to stall all requests for 1-2 s."""
+    import threading
+    import time
+    w.add(*w.pick(-1300, -800))
+    w.get("/api/summary")
+    gate, normal = threading.Event(), w.api.urllib.request.urlopen
+    w.api.urllib.request.urlopen = lambda *a, **k: (gate.wait(10), normal(*a, **k))[1]
+    w.advance(30)
+    t = time.perf_counter()
+    for _ in range(20):
+        assert w.get("/api/summary")["feed_time"] == NOW  # the previous snapshot, at once
+    assert time.perf_counter() - t < 1
+    gate.set()
+    for _ in range(100):
+        if w.get("/api/summary")["feed_time"] == NOW + 30:
+            break
+        time.sleep(.02)
+    assert w.get("/api/summary")["feed_time"] == NOW + 30
+
+
 def test_bad_input_is_a_clear_4xx(w):
     w.add(*w.pick(-1300, -800))
     w.get("/api/arrivals?stop_id=nope", 404)

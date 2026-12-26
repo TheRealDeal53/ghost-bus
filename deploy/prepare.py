@@ -62,6 +62,8 @@ results = {
                  "by_horizon": [{k: h[k] for k in ("from", "to", "official_mae_min", "ours_mae_min")} for h in now["test"]["by_horizon"]],
                  "prospective": {d: r["agency_truth"]["10min"] for d, r in now.get("prospective", {}).items()}},
     "ghost_study": {"ghosts": 75, "routes": 17, "observable_trips": 3867, "rate_pct": 1.9},
+    "chaos": {k: json.load(open(ROOT / "chaos" / "results" / f"{k}_crash.json")) for k in ("engine", "ingest")},
+    "load": json.load(open(ROOT / "bench" / "load.json")) if (ROOT / "bench" / "load.json").exists() else None,
     "geomatch": {"off_shape_pct": geo["off_shape_pct"], "corrected_pct": geo["corrected_pct_of_off_shape"]},
 }
 (OUT / "public" / "results.json").write_text(json.dumps(results, indent=1))

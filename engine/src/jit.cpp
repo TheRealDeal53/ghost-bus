@@ -112,6 +112,13 @@ std::string generate_filter_ir(const Plan& p) {
   return o.str();
 }
 
+// clang spells "tune for this machine" differently per architecture and rejects the other one.
+#if defined(__aarch64__) || defined(__arm64__)
+static const char* const kNativeFlag = "-mcpu=native";
+#else
+static const char* const kNativeFlag = "-march=native";
+#endif
+
 JitCompiler::JitCompiler() {
   const char* cc = std::getenv("GHOSTDB_CLANG");
   if (cc && *cc) clang_ = cc;
@@ -137,7 +144,16 @@ FilterKernel JitCompiler::get(const Plan& plan, std::string* err) {
   std::string ir = generate_filter_ir(plan);
   std::lock_guard<std::mutex> g(mu_);
   auto it = cache_.find(ir);
-  if (it != cache_.end()) { last_compile_ms_ = 0; return it->second; }
+  if (it != cache_.end()) {
+    last_compile_ms_ = 0;
+    if (!it->second && err) *err = "this filter failed to compile before";
+    return it->second;
+  }
+  auto failed = [&](const std::string& why) -> FilterKernel {
+    cache_.emplace(ir, nullptr);  // do not start the compiler again for every query
+    if (err) *err = why;
+    return nullptr;
+  };
   auto t0 = std::chrono::steady_clock::now();
   int id = counter_++;
   std::string ll = workdir_ + "/k" + std::to_string(id) + ".ll";
@@ -146,19 +162,18 @@ FilterKernel JitCompiler::get(const Plan& plan, std::string* err) {
     std::ofstream f(ll);
     f << ir;
   }
-  std::string cmd = "'" + clang_ + "' -O3 -mcpu=native -shared -fPIC -Wno-override-module -o '" + so + "' '" + ll + "' 2>'" +
+  std::string cmd = "'" + clang_ + "' -O3 " + kNativeFlag + " -shared -fPIC -Wno-override-module -o '" + so + "' '" + ll + "' 2>'" +
                     workdir_ + "/err.txt'";
   if (std::system(cmd.c_str()) != 0) {
     std::ifstream e(workdir_ + "/err.txt");
     std::stringstream ss;
     ss << e.rdbuf();
-    if (err) *err = "clang failed: " + ss.str();
-    return nullptr;
+    return failed("clang failed: " + ss.str());
   }
   void* h = dlopen(so.c_str(), RTLD_NOW | RTLD_LOCAL);
-  if (!h) { if (err) *err = dlerror(); return nullptr; }
+  if (!h) return failed(dlerror());
   auto fn = reinterpret_cast<FilterKernel>(dlsym(h, "gb_filter"));
-  if (!fn) { if (err) *err = "gb_filter not found"; dlclose(h); return nullptr; }
+  if (!fn) { dlclose(h); return failed("gb_filter not found"); }
   handles_.push_back(h);
   cache_.emplace(ir, fn);
   last_compile_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

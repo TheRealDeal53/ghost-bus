@@ -21,7 +21,7 @@ jobs:
       - run: cmake -S engine -B build -DGHOSTDB_NATIVE=OFF ${{ matrix.flags }} && cmake --build build --target ghostdb_tests -j4
       - run: |
           sudo sysctl -q vm.mmap_rnd_bits=28   # sanitizer runtimes need the smaller ASLR range
-          build/ghostdb_tests
+          GHOSTDB_REQUIRE_JIT=1 build/ghostdb_tests
   python:
     runs-on: ubuntu-latest
     timeout-minutes: 20

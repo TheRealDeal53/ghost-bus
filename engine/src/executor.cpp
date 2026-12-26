@@ -279,9 +279,8 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
   bool has_preds = !plan.ranges.empty() || !plan.sets.empty() || !plan.nes.empty();
   if (plan.use_jit && jit && has_preds) {
     std::string err;
-    kernel = jit->get(plan, &err);
-    if (!kernel) throw QueryError("JIT failed: " + err);
-    rs.stats.jit = true;
+    kernel = jit->get(plan, &err);  // no compiler, or it failed: the interpreted filter gives the same answer
+    rs.stats.jit = kernel != nullptr;
   }
 
   size_t nslots = pool.slots();

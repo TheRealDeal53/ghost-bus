@@ -453,6 +453,9 @@ static void test_queries() {
         continue;
       }
       nqueries += 3;
+      // Falling back is right for users but would hide a broken backend here.
+      static const bool require_jit = std::getenv("GHOSTDB_REQUIRE_JIT") != nullptr;
+      if (qo.jit && !where.empty() && require_jit) CHECK(b.stats.jit);
       CHECK(b.rows.size() == 1 && b.rows[0][0].i == total.c);
       size_t nonempty = 0;
       for (auto& [k, v] : ref) nonempty += v.c > 0;
@@ -482,6 +485,16 @@ static void test_queries() {
 
   // a few fixed semantics checks
   ThreadPool& pool = *pools[1];
+  {
+    setenv("GHOSTDB_CLANG", "/nonexistent/clang", 1);
+    JitCompiler broken;
+    unsetenv("GHOSTDB_CLANG");
+    QueryOptions qo;
+    qo.jit = true;
+    std::string q = "SELECT count(*) FROM positions WHERE delay > 60";
+    ResultSet x = run_query(q, t, pool, &broken, qo), y = run_query(q, t, pool, &broken, qo), ref = run_query(q, t, pool, &jit, {});
+    CHECK(!x.stats.jit && x.rows[0][0].i == ref.rows[0][0].i && y.rows[0][0].i == ref.rows[0][0].i);
+  }
   auto one = [&](const std::string& q) { return run_query(q, t, pool, &jit, {}); };
   CHECK(one("SELECT count(*) FROM positions WHERE route = 'nope'").rows[0][0].i == 0);
   CHECK(one("SELECT count(*) FROM positions WHERE delay > 5m").rows[0][0].i ==
