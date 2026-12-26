@@ -42,8 +42,8 @@ learns where the official arrival estimates go wrong, and explains each delay to
 |---|---|---|
 | Storage vs indexed PostgreSQL | **4.1 GB → 0.28 GB** for 30 M positions (14.8× smaller; 9.2× smaller than CSV) | `bench/results.json` |
 | Query latency vs indexed PostgreSQL 15 | **21× geometric-mean p95** over 7 queries, identical results; 803 ms → 2.6 ms p95 on distinct buses per route | `bench/results.json` |
-| Arrival error vs the official feed | **1.80 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.8–14.6), on 5,210 trips of a day 12 days after training | `data/eval/nowcast_metrics.json` |
-| Predicted ranges | 79.4 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
+| Arrival error vs the official feed | **1.81 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.9–14.7), on 5,025 trips of a day 12 days after training | `data/eval/nowcast_metrics.json` |
+| Predicted ranges | 79.3 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
 | Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
 | Crash safety | 60 `kill -9` during writes: 0 of 845,130 acknowledged rows lost. 12 `kill -9` of the Kafka consumer plus a corrupt message: table identical to an undisturbed run | `chaos/results/` |
 | Ghost trips | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
@@ -137,25 +137,26 @@ serverless function computes exactly what training computed, with the same file 
   observed lateness at the last stops and its trend, distance and stops left, the bus ahead, and the network's
   lateness now. Two quantile models, widened per horizon by conformal calibration, give the likely range.
 * **Test:** trained on Dec 1–2, tested on all of Dec 14. Intervals resample whole trips, because predictions
-  within a trip are not independent.
+  within a trip are not independent. Stops due in the last 15 min of the archive are left out: a bus still on its
+  way has no recorded arrival, and dropping only the late ones would flatter every estimate.
 * **Truth:** scored against the time the agency recorded and, separately, against when the GPS track reached the
   stop. Both agree: −13.7 % and −13.4 %.
 * **Not an artefact of a constant bias:** shifting the official time by its best constant gains 0 %.
 
 | Minutes ahead | Official MAE | Ghost Bus MAE | Better by |
 |---|---|---|---|
-| 0–2 | 0.96 | 0.70 | 26.4 % (24.4–28.8) |
-| 2–5 | 1.26 | 1.03 | 18.2 % (16.6–19.6) |
-| 5–10 | 1.62 | 1.39 | 14.5 % (13.5–15.6) |
-| 10–15 | 1.96 | 1.71 | 13.0 % (12.2–13.8) |
-| 15–20 | 2.24 | 1.97 | 12.0 % (11.2–12.9) |
-| 20–30 | 2.58 | 2.29 | 11.4 % (10.4–12.3) |
+| 0–2 | 0.97 | 0.71 | 26.8 % (24.4–29.0) |
+| 2–5 | 1.27 | 1.03 | 18.4 % (17.0–20.1) |
+| 5–10 | 1.62 | 1.39 | 14.6 % (13.5–15.7) |
+| 10–15 | 1.96 | 1.71 | 13.0 % (12.2–13.9) |
+| 15–20 | 2.24 | 1.97 | 12.0 % (11.0–12.9) |
+| 20–30 | 2.59 | 2.29 | 11.4 % (10.3–12.5) |
 
 | Rider's view, 10 min ahead | Official | Ghost Bus |
 |---|---|---|
 | within 2 min | 66.7 % | 72.6 % |
-| 90th-percentile error | 3.70 min | 3.19 min |
-| bus comes 2+ min *before* the time shown | 15.8 % | 11.6 % |
+| 90th-percentile error | 3.72 min | 3.20 min |
+| bus comes 2+ min *before* the time shown | 15.6 % | 11.4 % |
 
 Limits: one test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
 so its own score comes from the live monitor (`scripts/monitor.py`), which shares no code with the model.
