@@ -34,10 +34,13 @@ stops = [[meta["stops"][i], meta["stop_names"][i], round(float(z["stop_lat"][i])
 
 # one archive instead of a directory: Vercel's function bundler dropped the *.gdb segment files
 shutil.rmtree(OUT / "data" / "ghostdb", ignore_errors=True)
-with tarfile.open(OUT / "data" / "ghostdb.tar", "w") as tf:
-    for f in sorted((ROOT / "data" / "ghostdb").iterdir()):
-        if f.name != "LOCK":
-            tf.add(f, arcname=f"ghostdb/{f.name}")
+if (ROOT / "data" / "ghostdb").is_dir():
+    with tarfile.open(OUT / "data" / "ghostdb.tar", "w") as tf:
+        for f in sorted((ROOT / "data" / "ghostdb").iterdir()):
+            if f.name != "LOCK":
+                tf.add(f, arcname=f"ghostdb/{f.name}")
+elif not (OUT / "data" / "ghostdb.tar").exists():
+    print("no archive snapshot here (data/ghostdb): fine for tests, not for a deployment")
 (OUT / "api").mkdir(parents=True, exist_ok=True)
 client = (ROOT / "python" / "ghostbus" / "db.py").read_text()
 assert "from . import ROOT" in client

@@ -1,0 +1,27 @@
+name: Live accuracy monitor
+# Every 3 hours: score the deployed site's predictions against real arrivals; keep the history on the `metrics` branch.
+on:
+  schedule: [{cron: "23 */3 * * *"}]
+  workflow_dispatch:
+permissions: {contents: write}
+concurrency: {group: monitor, cancel-in-progress: false}
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q gtfs-realtime-bindings
+      - name: Fetch history
+        run: |
+          mkdir out && cd out && git init -q -b metrics
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git pull -q origin metrics || echo "first run"
+      - run: python scripts/monitor.py https://ghost-bus-one.vercel.app out/history.jsonl
+      - name: Save history
+        run: |
+          cd out && git add history.jsonl
+          git -c user.name=ghostbus-monitor -c user.email=actions@users.noreply.github.com commit -qm "metrics $(date -u +%FT%H:%MZ)"
+          git push -q origin metrics

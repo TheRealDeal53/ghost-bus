@@ -1,0 +1,37 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+concurrency: {group: "ci-${{ github.ref }}", cancel-in-progress: true}
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: release, flags: "-DCMAKE_BUILD_TYPE=Release"}
+          - {name: asan+ubsan, flags: "-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer'"}
+          - {name: tsan, flags: "-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS='-fsanitize=thread'"}
+    name: engine (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S engine -B build -DGHOSTDB_NATIVE=OFF ${{ matrix.flags }} && cmake --build build --target ghostdb_tests -j4
+      - run: |
+          sudo sysctl -q vm.mmap_rnd_bits=28   # sanitizer runtimes need the smaller ASLR range
+          build/ghostdb_tests
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release -DGHOSTDB_NATIVE=OFF && cmake --build engine/build --target ghostdb -j4
+      - run: pip install -q -r deploy/vercel/requirements.txt pytest httpx prometheus-client xgboost pandas requests
+      - run: python deploy/prepare.py
+      - run: PYTHONPATH=python python -m pytest -q python/tests/test_live_api.py
+      - name: kill -9 the engine 40 times while it writes
+        run: python chaos/engine_crash.py 40
