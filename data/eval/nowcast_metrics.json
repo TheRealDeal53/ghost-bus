@@ -376,5 +376,324 @@
   "trees": 490
  },
  "numpy_vs_xgboost_max_gap_min": 4.460199390265984e-06,
- "prospective": {}
+ "prospective": {
+  "20261226": {
+   "model": {
+    "trained_on": [
+     "20261201",
+     "20261202",
+     "20261214"
+    ],
+    "calibrated_on": "20261214",
+    "exported": "2026-12-26",
+    "features": 31,
+    "trees": 490
+   },
+   "archive_hours": 0.6,
+   "agency_truth": {
+    "10min": {
+     "rows": 11717,
+     "trips": 502,
+     "official_mae_min": 1.592,
+     "ours_mae_min": 1.305,
+     "official_ci": [
+      1.498,
+      1.691
+     ],
+     "ours_ci": [
+      1.23,
+      1.383
+     ],
+     "improvement_pct": 18.0,
+     "improvement_ci": [
+      14.7,
+      21.3
+     ]
+    },
+    "all": {
+     "rows": 132289,
+     "trips": 631,
+     "official_mae_min": 1.493,
+     "ours_mae_min": 1.233,
+     "official_ci": [
+      1.407,
+      1.583
+     ],
+     "ours_ci": [
+      1.162,
+      1.305
+     ],
+     "improvement_pct": 17.4,
+     "improvement_ci": [
+      14.3,
+      20.5
+     ]
+    }
+   },
+   "gps_truth": {
+    "10min": {
+     "rows": 11546,
+     "trips": 496,
+     "official_mae_min": 1.719,
+     "ours_mae_min": 1.415,
+     "official_ci": [
+      1.575,
+      1.892
+     ],
+     "ours_ci": [
+      1.29,
+      1.572
+     ],
+     "improvement_pct": 17.6,
+     "improvement_ci": [
+      14.5,
+      20.7
+     ]
+    },
+    "all": {
+     "rows": 130590,
+     "trips": 625,
+     "official_mae_min": 1.606,
+     "ours_mae_min": 1.338,
+     "official_ci": [
+      1.477,
+      1.754
+     ],
+     "ours_ci": [
+      1.228,
+      1.471
+     ],
+     "improvement_pct": 16.7,
+     "improvement_ci": [
+      13.6,
+      19.7
+     ]
+    }
+   },
+   "both_truths_agree_30s": {
+    "10min": {
+     "rows": 11035,
+     "trips": 488,
+     "official_mae_min": 1.569,
+     "ours_mae_min": 1.28,
+     "official_ci": [
+      1.479,
+      1.669
+     ],
+     "ours_ci": [
+      1.209,
+      1.356
+     ],
+     "improvement_pct": 18.4,
+     "improvement_ci": [
+      15.3,
+      21.6
+     ]
+    },
+    "all": {
+     "rows": 124957,
+     "trips": 616,
+     "official_mae_min": 1.476,
+     "ours_mae_min": 1.213,
+     "official_ci": [
+      1.386,
+      1.565
+     ],
+     "ours_ci": [
+      1.144,
+      1.285
+     ],
+     "improvement_pct": 17.8,
+     "improvement_ci": [
+      14.5,
+      20.9
+     ]
+    }
+   },
+   "by_horizon": [
+    {
+     "from": 0,
+     "to": 2,
+     "rows": 16329,
+     "trips": 629,
+     "official_mae_min": 0.689,
+     "ours_mae_min": 0.558,
+     "official_ci": [
+      0.636,
+      0.763
+     ],
+     "ours_ci": [
+      0.531,
+      0.59
+     ],
+     "improvement_pct": 19.0,
+     "improvement_ci": [
+      14.3,
+      25.0
+     ]
+    },
+    {
+     "from": 2,
+     "to": 5,
+     "rows": 23794,
+     "trips": 598,
+     "official_mae_min": 1.048,
+     "ours_mae_min": 0.884,
+     "official_ci": [
+      0.989,
+      1.123
+     ],
+     "ours_ci": [
+      0.846,
+      0.938
+     ],
+     "improvement_pct": 15.6,
+     "improvement_ci": [
+      12.5,
+      18.8
+     ]
+    },
+    {
+     "from": 5,
+     "to": 10,
+     "rows": 33316,
+     "trips": 556,
+     "official_mae_min": 1.406,
+     "ours_mae_min": 1.171,
+     "official_ci": [
+      1.331,
+      1.486
+     ],
+     "ours_ci": [
+      1.109,
+      1.23
+     ],
+     "improvement_pct": 16.7,
+     "improvement_ci": [
+      14.1,
+      19.6
+     ]
+    },
+    {
+     "from": 10,
+     "to": 15,
+     "rows": 25182,
+     "trips": 490,
+     "official_mae_min": 1.724,
+     "ours_mae_min": 1.407,
+     "official_ci": [
+      1.627,
+      1.847
+     ],
+     "ours_ci": [
+      1.324,
+      1.491
+     ],
+     "improvement_pct": 18.4,
+     "improvement_ci": [
+      14.9,
+      21.8
+     ]
+    },
+    {
+     "from": 15,
+     "to": 20,
+     "rows": 17582,
+     "trips": 409,
+     "official_mae_min": 1.968,
+     "ours_mae_min": 1.633,
+     "official_ci": [
+      1.823,
+      2.122
+     ],
+     "ours_ci": [
+      1.518,
+      1.748
+     ],
+     "improvement_pct": 17.0,
+     "improvement_ci": [
+      12.9,
+      21.6
+     ]
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "rows": 16086,
+     "trips": 332,
+     "official_mae_min": 2.264,
+     "ours_mae_min": 1.85,
+     "official_ci": [
+      2.044,
+      2.509
+     ],
+     "ours_ci": [
+      1.691,
+      2.029
+     ],
+     "improvement_pct": 18.3,
+     "improvement_ci": [
+      11.7,
+      23.5
+     ]
+    }
+   ],
+   "rider_view_10min": {
+    "official": {
+     "within_1_min_pct": 40.8,
+     "within_2_min_pct": 70.1,
+     "p90_error_min": 3.33,
+     "bus_came_2min_before_eta_pct": 19.3
+    },
+    "ours": {
+     "within_1_min_pct": 49.1,
+     "within_2_min_pct": 78.3,
+     "p90_error_min": 2.72,
+     "bus_came_2min_before_eta_pct": 11.5
+    }
+   },
+   "range_80": {
+    "coverage_pct": 82.6,
+    "median_width_min": 4.61,
+    "by_horizon": [
+     {
+      "from": 0,
+      "to": 2,
+      "coverage_pct": 81.9,
+      "median_width_min": 2.04
+     },
+     {
+      "from": 2,
+      "to": 5,
+      "coverage_pct": 81.6,
+      "median_width_min": 3.12
+     },
+     {
+      "from": 5,
+      "to": 10,
+      "coverage_pct": 81.6,
+      "median_width_min": 4.26
+     },
+     {
+      "from": 10,
+      "to": 15,
+      "coverage_pct": 82.9,
+      "median_width_min": 5.37
+     },
+     {
+      "from": 15,
+      "to": 20,
+      "coverage_pct": 83.4,
+      "median_width_min": 6.26
+     },
+     {
+      "from": 20,
+      "to": 30,
+      "coverage_pct": 85.0,
+      "median_width_min": 7.27
+     }
+    ]
+   }
+  }
+ }
 }

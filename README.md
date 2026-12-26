@@ -49,7 +49,7 @@ learns where the official arrival estimates go wrong, and explains each delay to
 | Ghost trips | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 66,406 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 27 pytest; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 66,406 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 28 pytest; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
 
 ## Demo in five minutes
 
