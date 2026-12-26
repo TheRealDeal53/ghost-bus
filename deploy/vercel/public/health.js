@@ -68,6 +68,10 @@ async function measured() {
     $("hor").innerHTML = table(["Minutes ahead", "Official", "Ghost Bus", "Better by"], f.by_horizon.map((h) => [`${h.from}–${h.to}`, fmt(h.official_mae_min, 2), fmt(h.ours_mae_min, 2), `${fmt(100 * (1 - h.ours_mae_min / h.official_mae_min), 1)}%`]));
     const L = r.load; $("loadsub").textContent = L ? L.note : "";
     $("load").innerHTML = L ? table(["Scenario", "Offered / s", "Achieved / s", "p50 ms", "p95 ms", "p99 ms", "Errors"], L.rows.map((x) => [esc(x.name), fmt(x.offered), fmt(x.achieved), fmt(x.p50, 1), fmt(x.p95, 1), fmt(x.p99, 1), `${fmt(x.error_pct, 2)}%`])) : '<p class="empty">Not measured yet.</p>';
+    const b = r.benchmark, duck = b.queries[0].duckdb_p95_ms != null;
+    $("dbsub").textContent = `${fmt(b.rows / 1e6)} million positions take ${fmt(b.ghostdb_gb, 2)} GB in GhostDB (${fmt(b.bytes_per_row, 1)} bytes each) and ${fmt(b.postgres_gb, 2)} GB in PostgreSQL with its indexes. 95th-percentile time per query over ${b.runs} runs, in ms.`;
+    $("dbq").innerHTML = table(["Query", "GhostDB", "PostgreSQL", ...(duck ? ["DuckDB"] : []), "vs PostgreSQL", "Blocks skipped"], b.queries.map((q) =>
+      [esc(q.query), fmt(q.ghostdb_p95_ms, 1), fmt(q.postgres_p95_ms, 1), ...(duck ? [fmt(q.duckdb_p95_ms, 1)] : []), `${fmt(q.p95_speedup, 1)}×`, esc(q.ghostdb_blocks_skipped)]));
     const e = r.chaos.engine, i = r.chaos.ingest;
     $("chaos").innerHTML = table(["Fault", "What happened"], [
       [`Database killed mid-write ${e.kill_9} times`, `${fmt(e.acknowledged_rows_lost)} of ${fmt(e.rows_written)} acknowledged rows lost; reopened in ${fmt(e.recovery_ms_p50, 1)} ms (median)`],

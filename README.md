@@ -2,9 +2,12 @@
 
 **Is the bus the app shows actually coming?**
 
-**Live demo: [ghost-bus-one.vercel.app](https://ghost-bus-one.vercel.app)**: likely ghost trips on King County
-Metro right now, a stop lookup that marks which arrivals have a real bus behind them, a fleet map, and a
+[![CI](https://github.com/TheRealDeal53/ghost-bus/actions/workflows/ci.yml/badge.svg)](https://github.com/TheRealDeal53/ghost-bus/actions/workflows/ci.yml)
+
+**Live: [ghost-bus-one.vercel.app](https://ghost-bus-one.vercel.app)**: arrival times predicted by this project's own
+model with a likely range next to the official time, a street map of the fleet, likely ghost trips right now, and a
 console that runs GhostQL with the C++ engine inside the serverless function.
+[System health](https://ghost-bus-one.vercel.app/health) shows how accurate the live predictions have been.
 
 Transit apps show arrival times from the agency's real-time feed, and some of those buses never
 come ("ghost trips"). Ghost Bus archives King County Metro's live bus feed, stores every position
@@ -39,11 +42,14 @@ learns where the official arrival estimates go wrong, and explains each delay to
 |---|---|---|
 | Storage vs indexed PostgreSQL | **4.1 GB → 0.28 GB** for 30 M positions (14.8× smaller; 9.2× smaller than CSV) | `bench/results.json` |
 | Query latency vs indexed PostgreSQL 15 | **21× geometric-mean p95** over 7 queries, identical results; 803 ms → 2.6 ms p95 on distinct buses per route | `bench/results.json` |
-| Arrival error vs the official feed | **1.73 → 1.46 min** MAE at a 10-min horizon on 583 trips of an unseen later day (−15.7 %); better on 5/5 rolling folds | `data/eval/gbm_metrics.json` |
+| Arrival error vs the official feed | **1.80 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.8–14.6), on 5,210 trips of a day 12 days after training | `data/eval/nowcast_metrics.json` |
+| Predicted ranges | 79.4 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
+| Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
+| Crash safety | 60 `kill -9` during writes: 0 of 845,130 acknowledged rows lost. 12 `kill -9` of the Kafka consumer plus a corrupt message: table identical to an undisturbed run | `chaos/results/` |
 | Ghost trips | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 66,294 engine checks in 6 GoogleTest suites (Linux, Docker), ASan clean; 36 dbt data tests; 11 pytest | `engine/tests`, `analytics/`, `python/tests` |
+| Tests | 66,406 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 27 pytest; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
 
 ## Demo in five minutes
 
@@ -122,7 +128,53 @@ Engine modes (`bench/engine_modes.py`): 5.0–7.3× from 1 → 10 threads. NEON 
 1.8–3.5× faster than scalar in isolation but 1.1–1.3× end to end, and the LLVM fused-filter backend
 gives no measurable gain — both because scans are decode- and aggregation-bound, as the profile shows.
 
-### Arrival prediction vs the official feed — `ghostbus evaluate` + `ghostbus gbm` → `data/eval/`
+### Live arrival model — `ghostbus.nowcast_train` → `data/eval/nowcast_metrics.json`
+
+The model that serves riders. Every feature comes from **one** poll of the agency's feeds, so a stateless
+serverless function computes exactly what training computed, with the same file (`nowcast.py`; a test compares them).
+
+* **Model:** gradient-boosted trees on absolute error correct the official time, using GPS map-matched lateness,
+  observed lateness at the last stops and its trend, distance and stops left, the bus ahead, and the network's
+  lateness now. Two quantile models, widened per horizon by conformal calibration, give the likely range.
+* **Test:** trained on Dec 1–2, tested on all of Dec 14. Intervals resample whole trips, because predictions
+  within a trip are not independent.
+* **Truth:** scored against the time the agency recorded and, separately, against when the GPS track reached the
+  stop. Both agree: −13.7 % and −13.4 %.
+* **Not an artefact of a constant bias:** shifting the official time by its best constant gains 0 %.
+
+| Minutes ahead | Official MAE | Ghost Bus MAE | Better by |
+|---|---|---|---|
+| 0–2 | 0.96 | 0.70 | 26.4 % (24.4–28.8) |
+| 2–5 | 1.26 | 1.03 | 18.2 % (16.6–19.6) |
+| 5–10 | 1.62 | 1.39 | 14.5 % (13.5–15.6) |
+| 10–15 | 1.96 | 1.71 | 13.0 % (12.2–13.8) |
+| 15–20 | 2.24 | 1.97 | 12.0 % (11.2–12.9) |
+| 20–30 | 2.58 | 2.29 | 11.4 % (10.4–12.3) |
+
+| Rider's view, 10 min ahead | Official | Ghost Bus |
+|---|---|---|
+| within 2 min | 66.7 % | 72.6 % |
+| 90th-percentile error | 3.70 min | 3.19 min |
+| bus comes 2+ min *before* the time shown | 15.8 % | 11.6 % |
+
+Limits: one test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
+so its own score comes from the live monitor (`scripts/monitor.py`), which shares no code with the model.
+
+### Reliability — `chaos/`, `bench/load.js`, `python/tests/test_live_api.py`
+
+What breaking it on purpose found, all fixed and now covered by a test:
+
+* A crash between storing rows and remembering the last report per bus stored a redelivered snapshot twice. The
+  consumer now asks the table itself what it holds.
+* One undecodable message stopped the consumer for good, and one missing half-snapshot stopped offsets from ever
+  being committed. Bad messages now go to `data/deadletter`; halves are dropped after 2 min.
+* The feed sometimes sends NaN coordinates, which passed the "is it 0,0" check.
+* Every feed refresh stalled all requests for 1–2 s, invisible to a closed-loop test. Under an open-loop load of
+  200/s, p95 fell from 1,634 ms to 3 ms once requests stopped waiting for the refresh.
+* On x86 the LLVM backend passed an ARM-only flag, and a failed compile failed the query. It now interprets instead.
+* The site showed buses waiting at their first stop as up to 28 min *early*, reading a layover as progress.
+
+### Earlier study: replay-based model with SHAP — `ghostbus evaluate` + `ghostbus gbm` → `data/eval/`
 
 Ground truth is when the bus's map-matched GPS trajectory actually reaches the stop. The replay covers
 4.2 M predictions on 13,094 trips across three service days.
@@ -183,22 +235,24 @@ Simulator calibrated to Route 7 (70 stops, 240 s headway, 26 buses), 300 held-ou
 
 ## Live deployment (Vercel)
 
-`deploy/vercel/` is the public web app: one static page plus a FastAPI function on Vercel's Python runtime.
+`deploy/vercel/` is the public web app: static pages plus a FastAPI function on Vercel's Python runtime.
 
-* **Live endpoints** (`/api/summary`, `/api/ghosts`, `/api/late`, `/api/arrivals`, `/api/stops`) read KCM's
-  GTFS-realtime feeds on demand and classify every trip the official feed is predicting: tracked, upcoming,
-  late start (its bus is still on an earlier trip), canceled, or **likely ghost** (past start + 10 min, still
-  predicted to riders, no bus reporting on it, its assigned bus not running anything else). The feed is cached
-  for 20 s per instance and at the CDN, so traffic never multiplies requests to the agency. The live rule is
-  looser than the batch study, which also requires the trip to have been watched from before its start.
+* **Live endpoints** read KCM's GTFS-realtime feeds on demand, predict arrivals, and classify every trip the
+  official feed is predicting: tracked, upcoming, late start (its bus is still on an earlier trip), canceled, or
+  **likely ghost** (past start + 10 min, still predicted to riders, no bus reporting on it, its assigned bus not
+  running anything else). The feed is cached for 20 s per instance and at the CDN, so traffic never multiplies
+  requests to the agency. If the agency's feed fails, the last good data is shown and labelled stale, predictions
+  stop after 3 min, and after 10 min the site says the feed is down.
 * **`/api/query`** runs GhostQL (SELECT and EXPLAIN only) over an archived snapshot with `libghostdb.so`,
-  built for Amazon Linux 2023 by `deploy/build_engine_linux.sh`, which runs all 66,294 engine checks first.
+  built for Amazon Linux 2023 by `deploy/build_engine_linux.sh`, which runs all engine checks first.
+* **`/api/health`, `/api/metrics`** (Prometheus) and the [health page](https://ghost-bus-one.vercel.app/health).
 
 ```bash
-python deploy/prepare.py          # schedule, DB snapshot, results.json, vendored client
-deploy/build_engine_linux.sh      # x86_64 engine in Docker; tests must pass
-cd deploy/vercel && vercel deploy --prod
+deploy/deploy.sh    # tests, deploys, checks the live site (scripts/smoke.py), rolls back if it is not healthy
 ```
+
+`.github/workflows/monitor.yml` scores the live site every 3 hours: it records what riders were told about 10 min
+ahead, watches when those buses arrive, and appends the result to the `metrics` branch.
 
 Found while deploying: linking libstdc++ statically into the engine without hiding its symbols let them bind
 to another C++ runtime loaded in the Python process. `istream >> uint32_t` then failed silently, so the
@@ -217,12 +271,14 @@ engine read no segment ids from MANIFEST and served only the WAL (213K of 541K r
 | Ingest | `python/ghostbus/{archive,ingest,pipeline}.py` | 30 s polling, Kafka (KRaft) with raw protobuf, at-least-once consumer with idempotent dedupe |
 | Lake + warehouse | `python/ghostbus/lake.py`, `analytics/` | Archive → partitioned Parquet; dbt over DuckDB: staging, gaps-and-islands coverage, trip outcomes, ghost marts, feed health |
 | Geospatial | `python/ghostbus/{geo,geomatch}.py` | Online windowed map-matcher; PostGIS spatial joins and snapping, GeoPandas/Shapely cross-check |
-| Prediction | `python/ghostbus/{predict,gbm,forecast}.py` | Kalman lateness filter; XGBoost correction with rolling-origin validation and SHAP; TF/Keras residual exported to ONNX |
+| Live prediction | `python/ghostbus/{nowcast,nowcast_data,nowcast_train,trees,schedpack}.py` | Single-poll features, point + conformal quantile trees, numpy-only inference, 1.5 MB packed schedule |
+| Prediction (replay) | `python/ghostbus/{predict,gbm,forecast}.py` | Kalman lateness filter; XGBoost correction with rolling-origin validation and SHAP; TF/Keras residual exported to ONNX |
 | Reproducibility | `python/ghostbus/asof.py` | Rebuild any route as it was at a past time from the raw archive |
 | Cameras | `python/ghostbus/{cameras,detect}.py` | Haar face/plate blur before disk; torchvision Faster R-CNN; stationary-vehicle tracking |
 | Agent | `python/ghostbus/{mcp_server,agent}.py` | MCP server over the rider API; LangGraph graph on Claude or a local Ollama model |
 | Holding RL | `python/ghostbus/holding.py` | JAX bunching simulator (jit + vmap), evolution-strategies policy search |
-| Linux / ops | `Dockerfile`, `docker-compose.yml`, `docker/` | Engine build + tests on Linux, perf/bpftrace profiling image, slim serving image, Kafka + PostGIS stack |
+| Linux / ops | `Dockerfile`, `docker-compose.yml`, `docker/`, `monitoring/` | Engine build + tests on Linux, perf/bpftrace profiling image, slim serving image; `docker compose up` runs Kafka, PostGIS, the pipeline, Prometheus with alerts and Grafana (localhost:3000) |
+| Reliability | `chaos/`, `bench/load.js`, `scripts/{e2e,smoke,monitor}.py` | Crash and corruption tests, open-loop load test, end-to-end stack test, post-deploy check, live accuracy scoring |
 
 ## Setup
 
@@ -251,7 +307,10 @@ docker build -f docker/postgis.Dockerfile -t ghostbus-postgis docker
 docker run -d -p 54330:5432 -e POSTGRES_USER=ghost -e POSTGRES_PASSWORD=ghost -e POSTGRES_DB=ghostbus ghostbus-postgis
 ghostbus geomatch                                            # PostGIS map-matching
 ghostbus evaluate --save data/eval/full && ghostbus gbm      # replay + XGBoost/SHAP
-python bench/make_dataset.py && python bench/compare.py      # vs PostgreSQL (port 54329)
+python bench/make_dataset.py && bench/pg.sh start && python bench/compare.py   # vs PostgreSQL and DuckDB
+for d in 20261201 20261202 20261214; do python -m ghostbus.nowcast_data --day $d; done; python -m ghostbus.nowcast_train
+python chaos/engine_crash.py; scripts/kafka.sh start && python chaos/ingest_crash.py            # kill -9 tests
+k6 run -e BASE=http://127.0.0.1:8790 -e OUT=raw.json bench/load.js && python bench/load_report.py raw.json
 python bench/rollup.py                                       # pandas vs PySpark vs DuckDB
 docker build --target profile -t ghostbus-profile .
 docker run --rm --privileged -v "$PWD/bench/gdb:/data/gdb:ro" -v "$PWD/data/profile:/out" ghostbus-profile

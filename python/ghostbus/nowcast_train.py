@@ -47,6 +47,13 @@ def load(day: str, frac: float = 1.0, seed: int = 0, truth: str = "agency") -> d
     return d
 
 
+def resolvable(d: dict, margin_s: int = 900) -> dict:
+    """Drop predictions whose stop was due less than 15 min before the archive ends. A bus still on its
+    way then has no recorded arrival, so keeping them would favour buses that came early."""
+    keep = d["official"] <= d["t0"].max() - margin_s
+    return {k: v[keep] for k, v in d.items()}
+
+
 def fit(X, y, params, rounds, seed=0):
     import xgboost as xgb
     return xgb.train({**params, "tree_method": "hist", "nthread": 8, "seed": seed}, xgb.QuantileDMatrix(X, y), rounds)
@@ -164,11 +171,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     t = time.time()
     if a.score:
-        m, d = load_model(), load(a.score)
+        m, d = load_model(), resolvable(load(a.score))
         assert a.score not in m["info"]["trained_on"], "the frozen model has seen that day"
         r = evaluate(d, *run_model(m, d["X"], d["h"]))
         res = json.loads(RESULTS.read_text())
-        res.setdefault("prospective", {})[a.score] = {"model": m["info"], **r}
+        res.setdefault("prospective", {})[a.score] = {"model": m["info"], "archive_hours": round(float(np.ptp(d["t0"])) / 3600, 1), **r}
         RESULTS.write_text(json.dumps(res, indent=1))
         print(json.dumps({k: r[k] for k in ("agency_truth", "gps_truth", "rider_view_10min")}, indent=1), r["range_80"]["coverage_pct"])
         return
