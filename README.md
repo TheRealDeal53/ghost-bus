@@ -113,6 +113,9 @@ projects, so variance between runs is large: three runs gave geometric-mean p95 
 recent, index-friendly queries are a tie (the zone maps and a B-tree both find a few blocks);
 full-history aggregates and `COUNT(DISTINCT)` are where the columnar layout wins.
 
+These timings are from Dec 14. `bench/compare.py` has since been rewritten (random order, 200 rounds, bootstrap
+intervals, an A/A noise check, covering indexes for PostgreSQL, DuckDB added); its 30 M-row run is still to do.
+
 **Storage:** 9.3 bytes/row: 0.28 GB versus 4.13 GB for PostgreSQL with its indexes (14.8×), 10.8×
 smaller than the PostgreSQL heap, 9.2× smaller than the CSV. Load: 27 s versus 50 s COPY + 200 s indexing.
 
@@ -158,7 +161,10 @@ serverless function computes exactly what training computed, with the same file 
 | 90th-percentile error | 3.72 min | 3.20 min |
 | bus comes 2+ min *before* the time shown | 15.6 % | 11.4 % |
 
-Limits: one test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
+First live score (Dec 26, 1,230 predictions the deployed site made about 10 min ahead): 1.36 min against 1.63 for the
+official feed, 77.5 % inside the range; 22 % had not arrived when the 27-minute run ended and are not counted.
+
+Limits: one full test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
 so its own score comes from the live monitor (`scripts/monitor.py`), which shares no code with the model.
 
 ### Reliability — `chaos/`, `bench/load.js`, `python/tests/test_live_api.py`

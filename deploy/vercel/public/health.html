@@ -17,11 +17,11 @@
 <div class="stats" id="now"></div>
 
 <section class="block"><h2>Accuracy on the live site</h2>
-  <p class="sub">Every few hours an independent job records what this site predicts about 10 minutes ahead, then watches when those buses really arrive. <span id="mon"></span></p>
+  <p class="sub">An independent script records what this site predicts about 10 minutes ahead, then watches when those buses really arrive. <span id="mon"></span></p>
   <div class="grid even" style="margin-top:0">
     <div class="card"><h2>Average arrival error</h2><p class="sub">Minutes, lower is better.</p><div class="chart" id="c-mae"></div></div>
     <div class="card"><h2>Buses arriving inside the predicted range</h2><p class="sub">Percent. The target is 80.</p><div class="chart" id="c-cov"></div></div>
-    <div class="card"><h2>Response time, uncached</h2><p class="sub">Milliseconds for a stop's arrivals, measured from a GitHub server.</p><div class="chart" id="c-lat"></div></div>
+    <div class="card"><h2>Response time, uncached</h2><p class="sub">Milliseconds for a stop's arrivals, measured over the internet.</p><div class="chart" id="c-lat"></div></div>
     <div class="card"><h2>Age of the agency's data</h2><p class="sub">Seconds between a feed's timestamp and our poll. Over 90 the site calls it stale.</p><div class="chart" id="c-age"></div></div>
   </div>
   <details style="margin-top:12px"><summary class="muted">Show the numbers</summary><div class="card scroll" style="margin-top:8px" id="tbl"></div></details>
