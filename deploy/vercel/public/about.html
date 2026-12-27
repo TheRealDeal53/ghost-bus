@@ -40,10 +40,10 @@
   <details><summary>Compare every route</summary><div class="seg" role="group" aria-label="Sort routes"><button type="button" data-sort="trips" aria-pressed="true">Busiest</button><button type="button" data-sort="off" aria-pressed="false">Least accurate</button><button type="button" data-sort="better" aria-pressed="false">Most improved</button></div><div class="scroll" id="table"></div></details>
 </section>
 
-<section><h2>What's underneath</h2><p class="sub">Two paths share one model. The live path answers riders and keeps nothing. The archive path stores every position, so each number on this page can be reproduced.</p>
+<section><h2>What's underneath</h2><p class="sub">Two paths share one model. The live path answers riders from the latest feed. The archive path keeps a copy of the feed every 30 seconds, to teach the model and to test it on a day it never saw. The database below is filled from those same copies.</p>
   <figure class="flow">
     <div class="lane"><b>Live</b><span>Metro's GPS feed</span><i></i><span>Match buses to trips</span><i></i><span>Predict, or call it a ghost</span><i></i><span class="end">This site and phone alerts</span></div>
-    <div class="lane"><b>Archive</b><span>A copy every 30 s</span><i></i><span>GhostDB, written in C++</span><i></i><span>Train and test the model</span><i></i><span class="end">The model the live path uses</span></div>
+    <div class="lane"><b>Archive</b><span>A copy every 30 s</span><i></i><span>Train on past days</span><i></i><span>Test on a day it never saw</span><i></i><span class="end">The model the live path uses</span></div>
   </figure>
 </section>
 

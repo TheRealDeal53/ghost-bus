@@ -26,26 +26,31 @@ take the next one instead, and when to be at the stop. It can also warn your pho
 ## How it fits together
 
 ```mermaid
-flowchart LR
+%%{init: {"flowchart": {"nodeSpacing": 22, "rankSpacing": 40, "padding": 10}}}%%
+flowchart TD
     feed(["King County Metro<br/>live GPS + arrival feeds"])
 
-    subgraph live ["Live path: keeps nothing, answers in milliseconds"]
-        match["Match buses to trips"] --> model["Predict arrival + range<br/>(trees, numpy only)"]
-        match --> ghost{"Overdue, and never<br/>seen on GPS?"}
+    subgraph archive ["Archive"]
+        raw["Raw copy every 30 s"]
+        raw --> db[("GhostDB<br/>C++20 column store")]
+        raw --> train["Train, then test<br/>on an unseen day"]
     end
 
-    subgraph archive ["Archive path: keeps everything"]
-        raw["Raw copy every 30 s"] --> db[("GhostDB<br/>C++20 columnar store")] --> train["Train and test on<br/>days it has not seen"]
+    subgraph live ["Live"]
+        match["Match buses to trips"]
+        match --> model["Predict arrival<br/>+ range"]
+        match --> ghost["Flag ghosts:<br/>overdue, never<br/>seen on GPS"]
     end
 
-    feed --> match
-    feed --> raw
-    train -. "exported model" .-> model
-    model --> site["Website"]
+    feed --> archive
+    feed --> live
+    train -. "model" .-> model
+    db -. "query box" .-> site["Website"]
+    model --> site
     ghost --> site
-    site -- "saved commute" --> sched["Schedule + queue"] --> push["Phone alert"]
-    site --> obs["JSON logs, grouped errors,<br/>uptime check every 30 min"]
-    site --> score["Independent score of what riders<br/>were told, every 3 h"]
+    site --> push["Phone alerts<br/>(schedule + queue)"]
+    site --> obs["Logs, grouped errors,<br/>uptime check"]
+    site --> score["Independent score of<br/>what riders were told"]
 ```
 
 [Every component, and which folder it is in](docs/ARCHITECTURE.md)
@@ -74,11 +79,11 @@ same tests, and neither is why it is fast.
 |---|---|---|---|
 | Our own column store | PostgreSQL, DuckDB | Knowing the shape of the data (one route per block, sorted by bus) is what lets most blocks be skipped. It also fits inside the website's own process | We own the bugs: hence `kill -9` tests, three sanitizers, and 1,800 queries compared with a brute-force answer |
 | Features from **one** feed snapshot | A server that tracks every bus | Any copy of the site can answer the first request it gets. The feed itself still carries each bus's last few stops | A little accuracy, and no memory of a bus that went silent, except a small shared list |
-| Trees run with numpy | XGBoost on the server | The library is over 100 MB; the exported model is 0.6 MB, and a test holds the two equal | Slower per call, but still milliseconds for the whole fleet |
+| Trees run with numpy | XGBoost on the server | The library is over 100 MB; the exported model is 0.6 MB, and a test holds the two equal | Slower in bulk: 2,161 arrivals at once take about 0.1 s. One bus's next 12 stops take 0.5 ms |
 | One request refreshes the feed, the rest get the last copy | Everyone waiting for it | p95 at 200 requests/s fell from 1,634 ms to 3 ms | A rider can see data a few seconds older |
-| Correct the agency's estimate | Predict from scratch | It already knows about detours and layovers. We learn only where it is usually wrong | We go down when their feed does, and say so |
+| Correct the agency's estimate | Predict from scratch | It is already within 1.8 minutes on average, 10 minutes ahead. The model only has to learn where it is usually wrong | We go down when their feed does, and say so |
 | A ghost rule that misses most ghosts | Flagging everything suspicious | A false "not coming" makes someone miss a real bus, which is worse than waiting | It caught 32 of 130 trips without GPS |
-| Schedule + queue for alerts | A database of users | Nothing to breach: no accounts, and deleting a commute deletes everything about it | Tied to Vercel, and may start up to 15 minutes late, so it starts early |
+| Schedule + queue for alerts | A database of users | No accounts, names or emails. A saved commute is a stop, a route, a time and the browser's push address, and turning alerts off deletes it | Tied to Vercel, and may start up to 15 minutes late, so it starts early |
 | Plain JavaScript | A framework | The first page needs no build step and no map until one is shown | More care needed by hand: hence tests in a real browser |
 
 ## Run it

@@ -53,8 +53,8 @@ services sleep when idle, so the first visit is slow.
 deploy/deploy.sh    # tests, deploys, checks the live site, and rolls back by itself if the check fails
 ```
 
-It needs `data/ghostdb` (the archive behind the query box, made by `ghostbus archive`), which is too big for git. Copies built without it work,
-and the query box says so.
+It needs `data/ghostdb`, the archive behind the query box, which is too big for git. `ghostbus archive` records the feed and `ghostbus ingest direct --replay`
+loads the recordings into the database. Copies built without it work, and the query box says so.
 
 ## What to watch
 

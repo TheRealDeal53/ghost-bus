@@ -1,12 +1,15 @@
 # Architecture
 
+Everything in this repository. `docker compose up` starts the Kafka part; the public site is the smaller system described [below](#live-deployment-vercel).
+
 ```
  KCM GTFS-rt (30 s) ──► archiver ──► data/raw (raw snapshots: the source of truth, replayable)
         │                                  │
+        │                                  ├──► single-snapshot model, tested on an unseen day ──► the live site
         │                                  ├──► Parquet lake ──► dbt + DuckDB (ghost trips, feed health)
         │                                  │                 └─► PySpark roll-ups
         │                                  ├──► PostGIS map-matching (GeoPandas/Shapely cross-check)
-        │                                  └──► replay ──► XGBoost correction of the official ETA (+ SHAP)
+        │                                  └──► replay ──► GhostDB for the site's query box, and the earlier model study (XGBoost + SHAP)
         └─► Kafka producer ──► kcm.vehicle_positions / kcm.trip_updates
                                    │
                                    ▼
