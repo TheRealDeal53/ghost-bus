@@ -385,7 +385,7 @@ std::string Plan::describe(const Table& t) const {
     return r;
   };
   Snapshot snap = t.snapshot();
-  o << "Scan positions: " << snap.blocks.size() << " sealed blocks + " << snap.active.size() << " open buffers\n";
+  o << "Scan positions: " << snap.blocks().size() << " sealed blocks + " << snap.active.size() << " open buffers\n";
   if (always_empty) o << "  Constant FALSE: " << empty_reason << " (no blocks read)\n";
   for (auto& r : ranges) {
     o << "  Filter " << kColumns[r.col].name << " in [";

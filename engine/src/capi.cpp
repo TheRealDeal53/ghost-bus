@@ -176,6 +176,15 @@ double gdb_result_float(const gdb_result* r, int64_t row, int c) {
 const char* gdb_result_string(const gdb_result* r, int64_t row, int c) {
   return r->rs.rows[size_t(row)][size_t(c)].s.c_str();
 }
+void gdb_result_column(const gdb_result* r, int c, int64_t* i64, double* f64, uint8_t* type) {
+  const auto& rows = r->rs.rows;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const Value& v = rows[i][size_t(c)];
+    type[i] = uint8_t(gdb_result_type(r, int64_t(i), c));
+    i64[i] = v.i;
+    f64[i] = v.f;
+  }
+}
 void gdb_result_stats(const gdb_result* r, gdb_query_stats* o) {
   const QueryStats& s = r->rs.stats;
   o->blocks_total = s.blocks_total;

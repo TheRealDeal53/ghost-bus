@@ -70,14 +70,16 @@ struct View {
       if (kind_of(c) == ColKind::F64) return buf->f64[c].get();
       return buf->i32[c].get();
     }
-    void* dst = kind_of(c) == ColKind::TS ? static_cast<void*>(ts_s->data())
-              : kind_of(c) == ColKind::F64 ? static_cast<void*>(f64_s[c].data())
-                                            : static_cast<void*>(i32_s[c].data());
     if (!(decoded >> c & 1)) {
+      if (kind_of(c) == ColKind::TS) ts_s->resize(kBlockRows);
+      else if (kind_of(c) == ColKind::F64) f64_s[c].resize(kBlockRows);
+      else i32_s[c].resize(kBlockRows);
       decode_column(*blk, c, ts_s->data(), i32_s[c].data(), f64_s[c].data());
       decoded |= 1u << c;
     }
-    return dst;
+    return kind_of(c) == ColKind::TS ? static_cast<const void*>(ts_s->data())
+         : kind_of(c) == ColKind::F64 ? static_cast<const void*>(f64_s[c].data())
+                                      : static_cast<const void*>(i32_s[c].data());
   }
   const int64_t* ts() { return static_cast<const int64_t*>(col(C_TS)); }
   const int32_t* i32(int c) { return static_cast<const int32_t*>(col(c)); }
@@ -85,7 +87,7 @@ struct View {
 };
 
 struct Worker {
-  std::vector<int64_t> ts;
+  std::vector<int64_t> ts;  // decode scratch, sized the first time a column is needed
   std::vector<int32_t> i32[kNumCols];
   std::vector<double> f64[kNumCols];
   std::vector<uint8_t> mask;
@@ -93,15 +95,6 @@ struct Worker {
   AggTable agg;
   std::vector<std::vector<Value>> rows;
   QueryStats st;
-  Worker() {
-    ts.resize(kBlockRows);
-    for (int c = 0; c < kNumCols; ++c) {
-      if (is_int32_storage(c)) i32[c].resize(kBlockRows);
-      if (kind_of(c) == ColKind::F64) f64[c].resize(kBlockRows);
-    }
-    mask.resize(kBlockRows);
-    idx.resize(kBlockRows);
-  }
 };
 
 // Zone-map decision for one predicate: 0 = block can be skipped, 1 = must
@@ -139,10 +132,10 @@ int prune_set(const SetPred& s, const Block& b) {
   return 1;
 }
 
-inline bool is_null_at(int c, View& v, uint32_t i) {
-  if (kind_of(c) == ColKind::F64) return std::isnan(v.f64(c)[i]);
-  if (is_int32_storage(c)) return v.i32(c)[i] == kNullI32;
-  return false;
+int64_t floor_bucket(int64_t t, int64_t w) {
+  int64_t q = t / w;
+  if (t < 0 && q * w != t) --q;
+  return q * w;
 }
 
 // Raw value of column c at row i as int64 (dict ids stay ids; resolved later).
@@ -150,44 +143,103 @@ inline int64_t key_value(const KeySpec& k, View& v, uint32_t i) {
   if (kind_of(k.col) == ColKind::TS) {
     int64_t t = v.ts()[i];
     if (!k.bucket_ms) return t;
-    int64_t q = t / k.bucket_ms;
-    if (t < 0 && q * k.bucket_ms != t) --q;
-    return q * k.bucket_ms;
+    return floor_bucket(t, k.bucket_ms);
   }
   return v.i32(k.col)[i];
 }
 
-void update_agg(AggState& s, const AggSpec& a, View& v, uint32_t i) {
-  if (a.fn == AggFn::COUNT_STAR) { s.count++; return; }
-  int c = a.col;
-  if (is_null_at(c, v, i)) return;
-  switch (a.fn) {
-    case AggFn::COUNT: s.count++; break;
-    case AggFn::COUNT_DISTINCT: {
-      if (!s.distinct) s.distinct = std::make_unique<std::unordered_set<int64_t>>();
-      int64_t key;
-      if (kind_of(c) == ColKind::F64) std::memcpy(&key, &v.f64(c)[i], 8);
-      else if (kind_of(c) == ColKind::TS) key = v.ts()[i];
-      else key = v.i32(c)[i];
-      s.distinct->insert(key);
+// Fold rows [from, to) of the selection (all rows when sel is null) into one state.
+void agg_run(AggState& s, const AggSpec& a, View& v, const uint32_t* sel, uint32_t from, uint32_t to) {
+  if (a.fn == AggFn::COUNT_STAR) { s.count += to - from; return; }
+  auto each = [&](auto&& f) {
+    if (sel) for (uint32_t j = from; j < to; ++j) f(sel[j]);
+    else for (uint32_t i = from; i < to; ++i) f(i);
+  };
+  const int c = a.col;
+  const ColKind kind = kind_of(c);
+  if (a.fn == AggFn::COUNT_DISTINCT) {
+    if (!s.distinct) s.distinct = std::make_unique<std::unordered_set<int64_t>>();
+    int64_t last = 0;
+    bool any = false;
+    auto add = [&](int64_t k) {  // rows are sorted by vehicle, so repeats come in runs
       s.count++;
-      break;
+      if (any && k == last) return;
+      s.distinct->insert(k);
+      last = k;
+      any = true;
+    };
+    if (kind == ColKind::F64) {
+      const double* x = v.f64(c);
+      each([&](uint32_t i) { if (!std::isnan(x[i])) { int64_t k; std::memcpy(&k, &x[i], 8); add(k); } });
+    } else if (kind == ColKind::TS) {
+      const int64_t* x = v.ts();
+      each([&](uint32_t i) { add(x[i]); });
+    } else {
+      const int32_t* x = v.i32(c);
+      each([&](uint32_t i) { if (x[i] != kNullI32) add(x[i]); });
     }
-    default: {
-      s.count++;
-      if (kind_of(c) == ColKind::F64) {
-        double x = v.f64(c)[i];
-        s.sum += x;
-        s.fmin = std::min(s.fmin, x);
-        s.fmax = std::max(s.fmax, x);
-      } else {
-        int64_t x = kind_of(c) == ColKind::TS ? v.ts()[i] : v.i32(c)[i];
-        s.sum += double(x);
-        s.imin = std::min(s.imin, x);
-        s.imax = std::max(s.imax, x);
-      }
-    }
+    return;
   }
+  // COUNT, SUM, AVG, MIN and MAX share one loop; locals let the compiler keep everything in registers
+  if (kind == ColKind::F64) {
+    const double* x = v.f64(c);
+    int64_t n = 0;
+    double sum = 0, lo = s.fmin, hi = s.fmax;
+    each([&](uint32_t i) {
+      if (std::isnan(x[i])) return;
+      ++n; sum += x[i]; lo = std::min(lo, x[i]); hi = std::max(hi, x[i]);
+    });
+    s.count += n; s.sum += sum; s.fmin = lo; s.fmax = hi;
+  } else {
+    int64_t n = 0, sum = 0, lo = s.imin, hi = s.imax;  // at most 4096 values: cannot overflow
+    if (kind == ColKind::TS) {
+      const int64_t* x = v.ts();
+      each([&](uint32_t i) { ++n; sum += x[i]; lo = std::min(lo, x[i]); hi = std::max(hi, x[i]); });
+    } else {
+      const int32_t* x = v.i32(c);
+      int32_t l = INT32_MAX, h = INT32_MIN;
+      each([&](uint32_t i) {
+        const bool ok = x[i] != kNullI32;  // branch-free, so it vectorises
+        n += ok; sum += ok ? x[i] : 0; l = std::min(l, ok ? x[i] : INT32_MAX); h = std::max(h, ok ? x[i] : INT32_MIN);
+      });
+      if (n) { lo = std::min<int64_t>(lo, l); hi = std::max<int64_t>(hi, h); }
+    }
+    s.count += n; s.sum += double(sum); s.imin = lo; s.imax = hi;
+  }
+}
+
+// Fold a whole sealed block from its zone map, without decoding. False if this aggregate needs the rows.
+bool agg_block(AggState& s, const AggSpec& a, const Block& b) {
+  if (a.fn == AggFn::COUNT_STAR) { s.count += b.nrows; return true; }
+  const ZoneMap& z = b.cols[a.col].zm;
+  if (a.fn == AggFn::COUNT_DISTINCT || ((a.fn == AggFn::SUM || a.fn == AggFn::AVG) && !z.has_sum)) return false;
+  if (!z.nonnull) return true;
+  s.count += z.nonnull;
+  s.sum += kind_of(a.col) == ColKind::F64 ? z.fsum : double(z.isum);
+  if (kind_of(a.col) == ColKind::F64) {
+    s.fmin = std::min(s.fmin, z.fmin);
+    s.fmax = std::max(s.fmax, z.fmax);
+  } else {
+    s.imin = std::min(s.imin, z.imin);
+    s.imax = std::max(s.imax, z.imax);
+  }
+  return true;
+}
+
+// True if every row of the unit has the same value for this key (blocks and buffers hold one route).
+bool constant_key(const KeySpec& k, const View& v, int64_t* out) {
+  if (v.buf) {
+    *out = v.buf->partition;
+    return k.col == C_ROUTE;
+  }
+  const ZoneMap& z = v.blk->cols[k.col].zm;
+  if (z.nulls || !z.nonnull) return false;
+  if (kind_of(k.col) == ColKind::TS && k.bucket_ms) {
+    *out = floor_bucket(z.imin, k.bucket_ms);
+    return *out == floor_bucket(z.imax, k.bucket_ms);
+  }
+  *out = z.imin;
+  return z.imin == z.imax;
 }
 
 void merge_agg(AggState& d, AggState& s) {
@@ -273,7 +325,8 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
   }
 
   Snapshot snap = table.snapshot();
-  rs.stats.blocks_total = snap.blocks.size();
+  const auto& blocks = snap.blocks();
+  rs.stats.blocks_total = blocks.size();
 
   FilterKernel kernel = nullptr;
   bool has_preds = !plan.ranges.empty() || !plan.sets.empty() || !plan.nes.empty();
@@ -283,21 +336,37 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
     rs.stats.jit = kernel != nullptr;
   }
 
-  size_t nslots = pool.slots();
+  // Prune on time and route first, over the flat arrays; only what survives is handed to threads.
+  std::vector<uint32_t> units;
+  if (!plan.always_empty) {
+    const BlockSet& set = *snap.set;
+    std::vector<uint8_t> keep(blocks.size(), 1);
+    for (auto& r : plan.ranges)
+      if (r.col == C_TS)
+        for (size_t i = 0; i < keep.size(); ++i) keep[i] &= uint8_t(set.ts_max[i] >= r.ilo) & uint8_t(set.ts_min[i] <= r.ihi);
+    for (auto& p : plan.sets)
+      if (p.col == C_ROUTE)
+        for (size_t i = 0; i < keep.size(); ++i)
+          if (keep[i]) keep[i] = (std::find(p.ids.begin(), p.ids.end(), set.route[i]) != p.ids.end()) != p.negate;
+    for (size_t i = 0; i < keep.size(); ++i)
+      if (keep[i]) units.push_back(uint32_t(i));
+    rs.stats.blocks_skipped += blocks.size() - units.size();
+    for (size_t i = 0; i < snap.active.size(); ++i) units.push_back(uint32_t(blocks.size() + i));
+  }
+  const size_t nunits = units.size();
+  // Waking the pool costs more than a few blocks of work.
+  const bool inline_run = nunits <= 8;
+  size_t nslots = inline_run ? 1 : pool.slots();
   std::vector<std::unique_ptr<Worker>> workers(nslots);
   for (auto& w : workers) {
     w = std::make_unique<Worker>();
     w->agg.naggs = plan.aggs.size();
   }
-  size_t nunits = plan.always_empty ? 0 : snap.blocks.size() + snap.active.size();
   std::atomic<int64_t> produced{0};
   bool early_stop = !plan.aggregate && plan.order.empty() && plan.limit >= 0;
 
-  // Fast path detection: aggregate with no keys and only count(*).
-  bool count_only = plan.aggregate && plan.keys.empty() && !plan.aggs.empty() &&
-                    std::all_of(plan.aggs.begin(), plan.aggs.end(), [](const AggSpec& a) { return a.fn == AggFn::COUNT_STAR; });
-
-  pool.parallel_for(nunits, [&](size_t slot, size_t u) {
+  auto run_unit = [&](size_t slot, size_t at) {
+    const size_t u = units[at];
     Worker& w = *workers[slot];
     if (early_stop && produced.load(std::memory_order_relaxed) >= plan.limit) return;
     View v;
@@ -305,8 +374,8 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
     v.i32_s = w.i32;
     v.f64_s = w.f64;
     std::vector<uint8_t> full(plan.ranges.size() + plan.sets.size(), 0);
-    if (u < snap.blocks.size()) {
-      const Block& b = *snap.blocks[u];
+    if (u < blocks.size()) {
+      const Block& b = *blocks[u];
       v.blk = &b;
       v.n = b.nrows;
       for (size_t r = 0; r < plan.ranges.size(); ++r) {
@@ -320,7 +389,7 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
         full[plan.ranges.size() + s] = d == 2;
       }
     } else {
-      const BufferRef& br = snap.active[u - snap.blocks.size()];
+      const BufferRef& br = snap.active[u - blocks.size()];
       v.buf = br.buf.get();
       v.n = br.n;
       w.st.buffers_scanned++;
@@ -332,9 +401,23 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
       }
     }
     uint32_t n = v.n;
-    w.st.rows_scanned += n;
     bool all_full = std::all_of(full.begin(), full.end(), [](uint8_t f) { return f != 0; }) && plan.nes.empty();
     if (v.blk && all_full) w.st.blocks_full++;
+
+    // ---- whole block, one group: the zone map already holds the answer
+    GroupKey fixed;
+    bool one_group = plan.aggregate;
+    for (size_t q = 0; one_group && q < plan.keys.size(); ++q) one_group = constant_key(plan.keys[q], v, &fixed.k[q]);
+    if (v.blk && all_full && one_group) {
+      AggState* s = w.agg.group(fixed);
+      bool decoded = false;
+      for (size_t a = 0; a < plan.aggs.size(); ++a)
+        if (!agg_block(s[a], plan.aggs[a], *v.blk)) { agg_run(s[a], plan.aggs[a], v, nullptr, 0, n); decoded = true; }
+      w.st.rows_matched += n;
+      if (decoded) w.st.rows_scanned += n;
+      return;
+    }
+    w.st.rows_scanned += n;
 
     // ---- selection
     uint32_t nsel;
@@ -342,6 +425,8 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
     if (all_full) {
       nsel = n;
     } else {
+      w.mask.resize(kBlockRows);
+      w.idx.resize(kBlockRows);
       uint8_t* m = w.mask.data();
       if (kernel) {
         const void* cols[kNumCols] = {};
@@ -386,27 +471,32 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
 
     // ---- consume
     if (plan.aggregate) {
-      if (count_only) {
-        AggState* s = w.agg.group(GroupKey{});
-        for (size_t a = 0; a < plan.aggs.size(); ++a) s[a].count += nsel;
+      if (one_group) {
+        AggState* s = w.agg.group(fixed);
+        for (size_t a = 0; a < plan.aggs.size(); ++a) agg_run(s[a], plan.aggs[a], v, sel, 0, nsel);
         return;
       }
-      if (plan.keys.empty()) {
-        AggState* s = w.agg.group(GroupKey{});
-        for (size_t a = 0; a < plan.aggs.size(); ++a) {
-          const AggSpec& ag = plan.aggs[a];
-          // tight loops for the common numeric aggregates
-          if (ag.fn == AggFn::COUNT_STAR) { s[a].count += nsel; continue; }
-          for (uint32_t j = 0; j < nsel; ++j) update_agg(s[a], ag, v, row_at(j));
+      // Rows are sorted by (vehicle, ts), so equal keys come in runs: one hash lookup per run, not per row.
+      auto same = [&](const GroupKey& g, uint32_t i) {
+        for (size_t q = 0; q < plan.keys.size(); ++q) {
+          const KeySpec& k = plan.keys[q];
+          if (kind_of(k.col) == ColKind::TS) {
+            const int64_t t = v.ts()[i], width = k.bucket_ms ? k.bucket_ms : 1;
+            if (t < g.k[q] || t - g.k[q] >= width) return false;
+          } else if (v.i32(k.col)[i] != g.k[q]) {
+            return false;
+          }
         }
-        return;
-      }
-      for (uint32_t j = 0; j < nsel; ++j) {
-        uint32_t i = row_at(j);
+        return true;
+      };
+      for (uint32_t j = 0; j < nsel;) {
         GroupKey k;
-        for (size_t q = 0; q < plan.keys.size(); ++q) k.k[q] = key_value(plan.keys[q], v, i);
+        for (size_t q = 0; q < plan.keys.size(); ++q) k.k[q] = key_value(plan.keys[q], v, row_at(j));
+        uint32_t e = j + 1;
+        while (e < nsel && same(k, row_at(e))) ++e;
         AggState* s = w.agg.group(k);
-        for (size_t a = 0; a < plan.aggs.size(); ++a) update_agg(s[a], plan.aggs[a], v, i);
+        for (size_t a = 0; a < plan.aggs.size(); ++a) agg_run(s[a], plan.aggs[a], v, sel, j, e);
+        j = e;
       }
       return;
     }
@@ -418,7 +508,9 @@ ResultSet execute_plan(const Plan& plan, Table& table, ThreadPool& pool, JitComp
       for (auto& o : plan.outs) row.push_back(raw_value(o.idx, v, i));
       w.rows.push_back(std::move(row));
     }
-  });
+  };
+  if (inline_run) for (size_t i = 0; i < nunits; ++i) run_unit(0, i);
+  else pool.parallel_for(nunits, run_unit);
 
   // ---- merge
   std::vector<std::vector<Value>> rows;

@@ -62,6 +62,8 @@ int gdb_result_type(const gdb_result* r, int64_t row, int col); /* GDB_NULL for 
 int64_t gdb_result_int(const gdb_result* r, int64_t row, int col); /* INT and TIME (epoch ms) */
 double gdb_result_float(const gdb_result* r, int64_t row, int col);
 const char* gdb_result_string(const gdb_result* r, int64_t row, int col);
+/* One whole column in a single call: type[i] is the cell's type, and i64[i] (INT, TIME) or f64[i] (FLOAT) its value. */
+void gdb_result_column(const gdb_result* r, int col, int64_t* i64, double* f64, uint8_t* type);
 void gdb_result_stats(const gdb_result* r, gdb_query_stats* out);
 void gdb_result_free(gdb_result* r);
 

@@ -99,9 +99,10 @@ struct MappedFile {
 };
 
 constexpr char kSegMagic[8] = {'G', 'H', 'S', 'T', 'S', 'E', 'G', '1'};
-constexpr uint32_t kSegVersion = 3;  // v2: tagged float codec; v3: GCD-scaled timestamps
+constexpr uint32_t kSegVersion = 4;  // v2: tagged float codec; v3: GCD-scaled timestamps; v4: per-block column sums
+constexpr uint32_t kOldestSegVersion = 3;
 constexpr uint32_t kWalMagic = 0x4C415747;  // "GWAL"
-constexpr size_t kColHeaderBytes = 8 + 4 + 8 + 8 + 8 + 8 + 32 + 4 + 4;
+constexpr size_t kColHeaderBytes = 8 + 4 + 8 + 8 + 8 + 8 + 32 + 4 + 4 + 8;
 constexpr size_t kBlockHeaderBytes = 4 + 4 + kNumCols * kColHeaderBytes;
 const char* kDictNames[kNumDicts] = {"vehicle", "route", "trip"};
 
@@ -233,7 +234,7 @@ void Table::load_segment(const std::string& path, uint32_t id) {
   c.p += 8;
   uint32_t version = c.get<uint32_t>();
   uint32_t nblocks = c.get<uint32_t>();
-  if (version != kSegVersion) throw std::runtime_error("unsupported segment version " + std::to_string(version) + " in " + path);
+  if (version < kOldestSegVersion || version > kSegVersion) throw std::runtime_error("unsupported segment version " + std::to_string(version) + " in " + path);
   for (uint32_t b = 0; b < nblocks; ++b) {
     auto blk = std::make_shared<Block>();
     blk->nrows = c.get<uint32_t>();
@@ -249,6 +250,10 @@ void Table::load_segment(const std::string& path, uint32_t id) {
       for (auto& w : z.bloom) w = c.get<uint64_t>();
       z.nulls = c.get<uint32_t>();
       z.nonnull = c.get<uint32_t>();
+      if (version >= 4) {
+        z.has_sum = true;
+        if (kind_of(col) == ColKind::F64) z.fsum = c.get<double>(); else z.isum = c.get<int64_t>();
+      }
       if (off + size > mf->len) throw std::runtime_error("corrupt segment " + path);
       blk->cols[col].data = base + off;
       blk->cols[col].size = size;
@@ -257,6 +262,7 @@ void Table::load_segment(const std::string& path, uint32_t id) {
     blk->persisted = true;
     blocks_.push_back(blk);
   }
+  set_.reset();
   segment_file_bytes_ += mf->len;
   segments_++;
 }
@@ -377,6 +383,7 @@ void Table::insert_locked(const RowInput& r) {
 
 void Table::seal_locked(std::shared_ptr<RowBuffer>& buf) {
   blocks_.push_back(seal_block(*buf, buf->count));
+  set_.reset();
   unpersisted_++;
   // Readers may still hold the old buffer through a snapshot; swap in a new one.
   buf = std::make_shared<RowBuffer>(buf->partition);
@@ -480,6 +487,7 @@ void Table::write_segment_locked() {
       for (uint64_t w : ch.zm.bloom) put<uint64_t>(out, w);
       put<uint32_t>(out, ch.zm.nulls);
       put<uint32_t>(out, ch.zm.nonnull);
+      if (kind_of(c) == ColKind::F64) put<double>(out, ch.zm.fsum); else put<int64_t>(out, ch.zm.isum);
       off += ch.size;
     }
   }
@@ -492,7 +500,18 @@ void Table::write_segment_locked() {
 Snapshot Table::snapshot() const {
   std::lock_guard<std::mutex> g(mu_);
   Snapshot s;
-  s.blocks = blocks_;
+  if (!set_) {
+    auto b = std::make_shared<BlockSet>();
+    b->blocks = blocks_;
+    for (auto& x : blocks_) {
+      const ZoneMap& z = x->cols[C_TS].zm;
+      b->ts_min.push_back(z.imin);
+      b->ts_max.push_back(z.imax);
+      b->route.push_back(x->partition);
+    }
+    set_ = std::move(b);
+  }
+  s.set = set_;
   s.active.reserve(active_.size());
   for (auto& [route, b] : active_)
     if (b->count) s.active.push_back({b, b->count});

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -531,6 +532,122 @@ static void test_queries() {
   CHECK(parse_time("2026-12-01T08:00:00-08:00", &ms) && format_time(ms) == "2026-12-01T16:00:00Z");
 }
 
+// Rewrites a v4 segment as v3 (no per-block column sums), the format older databases on disk have.
+static void downgrade_segment(const std::string& path) {
+  std::string in;
+  {
+    std::ifstream f(path, std::ios::binary);
+    in.assign(std::istreambuf_iterator<char>(f), {});
+  }
+  auto u32 = [&](size_t at) { uint32_t v; std::memcpy(&v, &in[at], 4); return v; };
+  CHECK(u32(8) == 4);
+  const uint32_t nb = u32(12);
+  const size_t col = 84, dropped = size_t(nb) * kNumCols * 8;
+  std::string out = in.substr(0, 16);
+  uint32_t v3 = 3;
+  std::memcpy(&out[8], &v3, 4);
+  size_t p = 16;
+  for (uint32_t b = 0; b < nb; ++b) {
+    out += in.substr(p, 8);
+    p += 8;
+    for (int c = 0; c < kNumCols; ++c, p += col + 8) {
+      std::string h = in.substr(p, col);
+      uint64_t off;
+      std::memcpy(&off, h.data(), 8);
+      off -= dropped;
+      std::memcpy(&h[0], &off, 8);
+      out += h;
+    }
+  }
+  out += in.substr(p);
+  std::ofstream(path, std::ios::binary | std::ios::trunc) << out;
+}
+
+// Grouped aggregates against a reference, on data shaped to reach every aggregation path: whole
+// blocks answered from zone maps, one-group blocks, and runs of equal keys. Then the same queries
+// on the same table with its segments rewritten in the previous on-disk format.
+static void test_aggregation_paths() {
+  std::string dir = tmpdir("aggpaths");
+  auto rows = make_rows(60000, 77);
+  for (size_t i = 0; i < rows.size(); ++i) {
+    Row& r = rows[i];
+    r.route = i % 3 == 0 ? "A" : i % 3 == 1 ? "B" : "C";
+    if (r.route == "A") r.vehicle = "solo";       // one vehicle per block
+    if (r.route == "B") { r.delay = kNullI32; r.speed = NAN; }  // all-null columns
+    r.ts = 1796150000000 + int64_t(i) * 400;      // a block spans about 80 minutes
+  }
+  {
+    Table t(dir);
+    append_rows(t, rows, 0, rows.size());
+  }
+  ThreadPool serial(0), pool(3);
+  struct Ref { int64_t n = 0, nd = 0, ns = 0; double sd = 0, ss = 0, smin = INFINITY, smax = -INFINITY; int64_t dmin = INT64_MAX, dmax = INT64_MIN, tmin = INT64_MAX, tmax = INT64_MIN; std::set<std::string> veh; };
+  auto check_all = [&](Table& t) {
+    const int64_t mid = rows[30000].ts;
+    for (const char* key : {"", "route", "vehicle", "bucket(ts, 1h)", "bucket(ts, 1d)", "route, bucket(ts, 30m)", "vehicle, bucket(ts, 1h)"}) {
+      for (int filter = 0; filter < 3; ++filter) {
+        std::string k = key, where = filter == 0 ? "" : filter == 1 ? " WHERE ts >= " + std::to_string(mid) : " WHERE delay > 300";
+        std::map<std::string, Ref> ref;
+        for (auto& r : rows) {
+          if (filter == 1 && r.ts < mid) continue;
+          if (filter == 2 && (r.delay == kNullI32 || r.delay <= 300)) continue;
+          std::string g;
+          if (k.find("route") != std::string::npos) g += r.route + "|";
+          if (k.find("vehicle") != std::string::npos) g += r.vehicle + "|";
+          int64_t w = k.find("30m") != std::string::npos ? 1800000 : k.find("1h") != std::string::npos ? 3600000 : 86400000;
+          if (k.find("bucket") != std::string::npos) g += std::to_string(r.ts / w * w) + "|";
+          Ref& x = ref[g];
+          x.n++;
+          if (r.delay != kNullI32) { x.nd++; x.sd += r.delay; x.dmin = std::min<int64_t>(x.dmin, r.delay); x.dmax = std::max<int64_t>(x.dmax, r.delay); }
+          if (!std::isnan(r.speed)) { x.ns++; x.ss += r.speed; x.smin = std::min(x.smin, r.speed); x.smax = std::max(x.smax, r.speed); }
+          x.tmin = std::min(x.tmin, r.ts); x.tmax = std::max(x.tmax, r.ts); x.veh.insert(r.vehicle);
+        }
+        std::string aggs = "count(*), count(delay), avg(delay), min(delay), max(delay), avg(speed), min(speed), max(speed), min(ts), max(ts), count_distinct(vehicle)";
+        std::string q = "SELECT " + (k.empty() ? "" : k + ", ") + aggs + " FROM positions" + where + (k.empty() ? "" : " GROUP BY " + k);
+        for (ThreadPool* p : {&serial, &pool}) {
+          ResultSet rs = run_query(q, t, *p, nullptr, {});
+          CHECK(rs.rows.size() == ref.size());
+          for (auto& row : rs.rows) {
+            const size_t nk = row.size() - 11;
+            std::string g;
+            for (size_t i = 0; i < nk; ++i) g += (row[i].t == VType::STRING ? row[i].s : std::to_string(row[i].i)) + "|";
+            auto it = ref.find(g);
+            CHECK(it != ref.end());
+            if (it == ref.end()) continue;
+            const Ref& x = it->second;
+            const Value* v = &row[nk];
+            CHECK(v[0].i == x.n && v[1].i == x.nd && v[8].i == x.tmin && v[9].i == x.tmax && v[10].i == int64_t(x.veh.size()));
+            if (x.nd) CHECK(std::fabs(v[2].f - x.sd / double(x.nd)) < 1e-9 && v[3].i == x.dmin && v[4].i == x.dmax);
+            else CHECK(v[2].t == VType::NUL && v[3].t == VType::NUL);
+            if (x.ns) CHECK(std::fabs(v[5].f - x.ss / double(x.ns)) < 1e-9 && v[6].f == x.smin && v[7].f == x.smax);
+            else CHECK(v[5].t == VType::NUL);
+          }
+        }
+      }
+    }
+  };
+  {
+    Table t(dir);
+    CHECK(t.stats().sealed_rows > 40000);
+    // whole blocks are answered from their headers: no sealed row is read
+    auto rs = run_query("SELECT route, avg(delay) FROM positions GROUP BY route", t, pool, nullptr, {});
+    CHECK(rs.stats.rows_scanned == t.stats().active_rows);
+    check_all(t);
+  }
+  int converted = 0;
+  for (int id = 0; id < 100; ++id) {
+    std::string p = dir + "/seg_" + std::to_string(id) + ".gdb";
+    if (std::ifstream(p).good()) { downgrade_segment(p); converted++; }
+  }
+  CHECK(converted > 0);
+  {
+    Table t(dir);
+    auto rs = run_query("SELECT route, avg(delay) FROM positions GROUP BY route", t, pool, nullptr, {});
+    CHECK(rs.stats.rows_scanned > t.stats().active_rows);  // no sums there: falls back to the rows
+    check_all(t);
+  }
+}
+
 #ifdef GHOSTDB_GTEST
 TEST(Bitstream, RandomWidthRoundTrip) { test_bitstream(); }
 TEST(Codecs, TimestampFloatIntegerRoundTrip) { test_codecs(); }
@@ -538,6 +655,7 @@ TEST(Simd, VectorMatchesScalar) { test_simd_kernels(); }
 TEST(Storage, WalCrashRecoveryAndTornTail) { test_persistence(); }
 TEST(Storage, ReopenCyclesKeepManifestAndLock) { test_reopen_cycles(); }
 TEST(Query, DifferentialAgainstReference) { test_queries(); }
+TEST(Query, AggregationPathsAndOldSegments) { test_aggregation_paths(); }
 #else
 int main() {
   std::cout << "bitstream\n";
@@ -551,6 +669,8 @@ int main() {
   test_reopen_cycles();
   std::cout << "query engine\n";
   test_queries();
+  std::cout << "aggregation paths + previous segment format\n";
+  test_aggregation_paths();
   std::cout << (g_fail ? "FAILED " : "OK ") << g_checks - g_fail << "/" << g_checks << " checks passed\n";
   return g_fail ? 1 : 0;
 }

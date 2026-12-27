@@ -20,6 +20,9 @@ struct ZoneMap {
   uint64_t bloom[4] = {0, 0, 0, 0};            // DICT columns: 256-bit id membership filter
   uint32_t nulls = 0;
   uint32_t nonnull = 0;
+  int64_t isum = 0;      // TS / I32 columns: exact sum of non-null values
+  double fsum = 0;       // F64 columns
+  bool has_sum = false;  // false in segments written before format v4
 };
 
 inline unsigned bloom_bit(int32_t id) { return unsigned((uint64_t(uint32_t(id)) * 0x9E3779B97F4A7C15ull) >> 56); }

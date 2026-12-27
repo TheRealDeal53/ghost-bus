@@ -37,10 +37,11 @@ std::shared_ptr<Block> seal_block(const RowBuffer& buf, uint32_t n) {
   std::vector<double> tf(n);
   for (int c = 0; c < kNumCols; ++c) {
     ZoneMap& z = blk->cols[c].zm;
+    z.has_sum = true;
     switch (kind_of(c)) {
       case ColKind::TS:
         for (uint32_t i = 0; i < n; ++i) t64[i] = ts[perm[i]];
-        for (uint32_t i = 0; i < n; ++i) { z.imin = std::min(z.imin, t64[i]); z.imax = std::max(z.imax, t64[i]); }
+        for (uint32_t i = 0; i < n; ++i) { z.imin = std::min(z.imin, t64[i]); z.imax = std::max(z.imax, t64[i]); z.isum += t64[i]; }
         z.nonnull = n;
         enc[c] = encode_ts(t64.data(), n);
         break;
@@ -53,6 +54,7 @@ std::shared_ptr<Block> seal_block(const RowBuffer& buf, uint32_t n) {
           z.nonnull++;
           z.imin = std::min<int64_t>(z.imin, t32[i]);
           z.imax = std::max<int64_t>(z.imax, t32[i]);
+          z.isum += t32[i];
           if (kind_of(c) == ColKind::DICT) {
             unsigned bb = bloom_bit(t32[i]);
             z.bloom[bb >> 6] |= 1ull << (bb & 63);
@@ -71,6 +73,7 @@ std::shared_ptr<Block> seal_block(const RowBuffer& buf, uint32_t n) {
           if (!any) { z.fmin = z.fmax = tf[i]; any = true; }
           z.fmin = std::min(z.fmin, tf[i]);
           z.fmax = std::max(z.fmax, tf[i]);
+          z.fsum += tf[i];
         }
         enc[c] = encode_f64(tf.data(), n);
         break;

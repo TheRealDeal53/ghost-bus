@@ -40,8 +40,18 @@ struct BufferRef {
   uint32_t n;
 };
 
-struct Snapshot {
+// The sealed blocks at one moment, immutable and shared by every query until the next seal.
+// The columns nearly all queries prune on sit in flat arrays: testing them touches a few cache
+// lines per hundred blocks instead of one or more per block.
+struct BlockSet {
   std::vector<std::shared_ptr<const Block>> blocks;
+  std::vector<int64_t> ts_min, ts_max;
+  std::vector<int32_t> route;
+};
+
+struct Snapshot {
+  std::shared_ptr<const BlockSet> set;
+  const std::vector<std::shared_ptr<const Block>>& blocks() const { return set->blocks; }
   std::vector<BufferRef> active;
 };
 
@@ -93,6 +103,7 @@ class Table {
   Dictionary dicts_[kNumDicts];
   std::unordered_map<int32_t, std::shared_ptr<RowBuffer>> active_;
   std::vector<std::shared_ptr<const Block>> blocks_;
+  mutable std::shared_ptr<const BlockSet> set_;  // built on demand, dropped whenever blocks_ changes
   size_t unpersisted_ = 0;
   FILE* wal_ = nullptr;
   uint64_t wal_bytes_ = 0;

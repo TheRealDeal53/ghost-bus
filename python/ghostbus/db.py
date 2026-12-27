@@ -75,6 +75,8 @@ def lib():
         L.gdb_result_float.argtypes = [C.c_void_p, C.c_int64, C.c_int]
         L.gdb_result_string.restype = C.c_char_p
         L.gdb_result_string.argtypes = [C.c_void_p, C.c_int64, C.c_int]
+        L.gdb_result_column.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_int64), C.POINTER(C.c_double), C.POINTER(C.c_uint8)]
+        L.gdb_result_column.restype = None
         L.gdb_result_stats.argtypes = [C.c_void_p, C.POINTER(_QStats)]
         L.gdb_result_free.argtypes = [C.c_void_p]
         L.gdb_version.restype = C.c_char_p
@@ -183,20 +185,17 @@ class GhostDB:
             nc, nr = L.gdb_result_ncols(r), L.gdb_result_nrows(r)
             cols = [L.gdb_result_colname(r, c).decode() for c in range(nc)]
             types = [_TYPES[L.gdb_result_coltype(r, c)] for c in range(nc)]
-            rows = []
-            for i in range(nr):
-                row = []
-                for c in range(nc):
-                    t = L.gdb_result_type(r, i, c)
-                    if t == 0:
-                        row.append(None)
-                    elif t in (1, 4):
-                        row.append(L.gdb_result_int(r, i, c))
-                    elif t == 2:
-                        row.append(L.gdb_result_float(r, i, c))
-                    else:
-                        row.append(L.gdb_result_string(r, i, c).decode())
-                rows.append(tuple(row))
+            ints, floats, kinds = (C.c_int64 * nr)(), (C.c_double * nr)(), (C.c_uint8 * nr)()
+            out = []
+            for c in range(nc):
+                L.gdb_result_column(r, c, ints, floats, kinds)
+                k = bytes(kinds)
+                if types[c] == "string":
+                    out.append([L.gdb_result_string(r, i, c).decode() if k[i] else None for i in range(nr)])
+                else:
+                    one = len(set(k)) == 1 and k[0]  # the usual case: every cell has the column's type
+                    out.append(floats[:] if one == 2 else ints[:] if one else [None if t == 0 else f if t == 2 else i for t, i, f in zip(k, ints, floats)])
+            rows = list(zip(*out))
             st = _QStats()
             L.gdb_result_stats(r, C.byref(st))
             return Result(cols, types, rows, {k: getattr(st, k) for k, _ in _QStats._fields_})
