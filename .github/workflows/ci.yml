@@ -1,9 +1,8 @@
 name: CI
 on:
-  push: {branches-ignore: [metrics]}   # every push to every branch; "metrics" holds only the live monitor's history
-  pull_request:
+  push: {branches-ignore: [metrics]}   # every push to every branch, so a pull request shows the same checks; "metrics" holds only the live monitor's history
 permissions: {contents: read}
-concurrency: {group: "ci-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true}
+concurrency: {group: "ci-${{ github.ref_name }}", cancel-in-progress: true}
 jobs:
   engine:
     strategy:

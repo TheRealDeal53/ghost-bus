@@ -21,7 +21,7 @@ data/models/*
 bench/positions.csv
 bench/gdb/
 .brew-install*.log
-.pip-install*.log
+.pip-*.log
 .DS_Store
 bench/positions_parquet/
 !data/eval/geomatch.json
