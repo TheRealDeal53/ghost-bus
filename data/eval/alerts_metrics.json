@@ -1,0 +1,289 @@
+{
+ "rules": {
+  "late_s": 300,
+  "early_s": 120,
+  "first_check_min": 20.0
+ },
+ "ghosts": {
+  "trips_followed": 7695,
+  "flagged": 42,
+  "no_bus_ever_reported": {
+   "right": 32,
+   "of": 42,
+   "pct": 76.2,
+   "ci": [
+    61.5,
+    86.5
+   ]
+  },
+  "weighted_by_time_shown": 90.0,
+  "no_bus_within_10_min": {
+   "right": 35,
+   "of": 42,
+   "pct": 83.3,
+   "ci": [
+    69.4,
+    91.7
+   ]
+  },
+  "bus_appeared_later": {
+   "trips": 9,
+   "median_min_after_flag": 5.3
+  },
+  "trips_with_no_gps_at_all": 130,
+  "of_those_flagged": {
+   "right": 32,
+   "of": 130,
+   "pct": 24.6,
+   "ci": [
+    18.0,
+    32.7
+   ]
+  },
+  "unflagged_why": {
+   "canceled": 6,
+   "no_gps": 23,
+   "late_start": 50,
+   "not listed long enough": 19
+  },
+  "by_day": {
+   "20261201": {
+    "right": 18,
+    "of": 24,
+    "pct": 75.0,
+    "ci": [
+     55.1,
+     88.0
+    ]
+   },
+   "20261202": {
+    "right": 3,
+    "of": 3,
+    "pct": 100.0,
+    "ci": [
+     43.8,
+     100.0
+    ]
+   },
+   "20261214": {
+    "right": 11,
+    "of": 15,
+    "pct": 73.3,
+    "ci": [
+     48.0,
+     89.1
+    ]
+   }
+  }
+ },
+ "alerts": {
+  "commutes": 3278,
+  "outcome_known": 3046,
+  "sent": 849,
+  "right": {
+   "right": 717,
+   "of": 849,
+   "pct": 84.5,
+   "ci": [
+    81.9,
+    86.7
+   ]
+  },
+  "by_kind": {
+   "canceled": {
+    "right": 3,
+    "of": 3,
+    "pct": 100.0,
+    "ci": [
+     43.8,
+     100.0
+    ],
+    "median_lead_min": 20.0
+   },
+   "missing": {
+    "right": 3,
+    "of": 4,
+    "pct": 75.0,
+    "ci": [
+     30.1,
+     95.4
+    ],
+    "median_lead_min": 8.1
+   },
+   "not_left": {
+    "right": 9,
+    "of": 9,
+    "pct": 100.0,
+    "ci": [
+     70.1,
+     100.0
+    ],
+    "median_lead_min": 3.6
+   },
+   "late": {
+    "right": 488,
+    "of": 544,
+    "pct": 89.7,
+    "ci": [
+     86.9,
+     92.0
+    ],
+    "median_lead_min": 8.3
+   },
+   "early": {
+    "right": 214,
+    "of": 289,
+    "pct": 74.0,
+    "ci": [
+     68.7,
+     78.8
+    ],
+    "median_lead_min": 15.5
+   }
+  },
+  "caught": {
+   "5+ min late": {
+    "right": 358,
+    "of": 519,
+    "pct": 69.0,
+    "ci": [
+     64.9,
+     72.8
+    ]
+   },
+   "2+ min early": {
+    "right": 177,
+    "of": 243,
+    "pct": 72.8,
+    "ci": [
+     66.9,
+     78.0
+    ]
+   },
+   "no bus reported": {
+    "right": 8,
+    "of": 33,
+    "pct": 24.2,
+    "ci": [
+     12.8,
+     41.0
+    ]
+   }
+  },
+  "quiet_when_fine": {
+   "right": 1448,
+   "of": 1568,
+   "pct": 92.3,
+   "ci": [
+    90.9,
+    93.6
+   ]
+  }
+ },
+ "alerts_by_day": {
+  "20261214": {
+   "commutes": 3278,
+   "outcome_known": 3046,
+   "sent": 849,
+   "right": {
+    "right": 717,
+    "of": 849,
+    "pct": 84.5,
+    "ci": [
+     81.9,
+     86.7
+    ]
+   },
+   "by_kind": {
+    "canceled": {
+     "right": 3,
+     "of": 3,
+     "pct": 100.0,
+     "ci": [
+      43.8,
+      100.0
+     ],
+     "median_lead_min": 20.0
+    },
+    "missing": {
+     "right": 3,
+     "of": 4,
+     "pct": 75.0,
+     "ci": [
+      30.1,
+      95.4
+     ],
+     "median_lead_min": 8.1
+    },
+    "not_left": {
+     "right": 9,
+     "of": 9,
+     "pct": 100.0,
+     "ci": [
+      70.1,
+      100.0
+     ],
+     "median_lead_min": 3.6
+    },
+    "late": {
+     "right": 488,
+     "of": 544,
+     "pct": 89.7,
+     "ci": [
+      86.9,
+      92.0
+     ],
+     "median_lead_min": 8.3
+    },
+    "early": {
+     "right": 214,
+     "of": 289,
+     "pct": 74.0,
+     "ci": [
+      68.7,
+      78.8
+     ],
+     "median_lead_min": 15.5
+    }
+   },
+   "caught": {
+    "5+ min late": {
+     "right": 358,
+     "of": 519,
+     "pct": 69.0,
+     "ci": [
+      64.9,
+      72.8
+     ]
+    },
+    "2+ min early": {
+     "right": 177,
+     "of": 243,
+     "pct": 72.8,
+     "ci": [
+      66.9,
+      78.0
+     ]
+    },
+    "no bus reported": {
+     "right": 8,
+     "of": 33,
+     "pct": 24.2,
+     "ci": [
+      12.8,
+      41.0
+     ]
+    }
+   },
+   "quiet_when_fine": {
+    "right": 1448,
+    "of": 1568,
+    "pct": 92.3,
+    "ci": [
+     90.9,
+     93.6
+    ]
+   }
+  }
+ }
+}

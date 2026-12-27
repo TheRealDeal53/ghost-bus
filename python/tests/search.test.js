@@ -1,0 +1,23 @@
+// The page's own search code, outside a browser. `node search.test.js` runs the checks; with arguments it prints the matches.
+const fs = require("fs"), path = require("path"), assert = require("assert");
+const PUB = path.join(__dirname, "../../deploy/vercel/public/");
+const esc = (x) => String(x ?? ""), getJSON = async (u) => JSON.parse(fs.readFileSync(PUB + u, "utf8"));
+const load = new Function("esc", "getJSON", "ctx", `let NET = null, here = null; const S = ctx.S;\n${fs.readFileSync(PUB + "search.js", "utf8")}\nreturn { loadNet, options, tokens };`);
+const ctx = { S: {} }, { loadNet, options, tokens } = load(esc, getJSON, ctx), text = (o) => o.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+loadNet().then((net) => {
+  const first = (q) => options(net, q).find((o) => !o.head), name = (o) => net.stops[net.byId.get(o.to.stop)][1];
+  if (process.argv.length > 2) return process.argv.slice(2).forEach((q) => { console.log(`\n## ${q}`); options(net, q).slice(0, 10).forEach((o) => console.log(o.head ? `  -- ${o.head}` : `  ${JSON.stringify(o.to)} ${text(o).slice(0, 110)}`)); });
+  const plain = (x) => tokens(x).join(" ");  // a few stops differ only by a hyphen or by Avenue / Ave
+  let n = 0; const ok = (c, m) => { assert(c, m); n++; };
+  // Enter takes the stop that was typed, never one that is merely close, whatever the order of words
+  for (const q of ["7 3rd and pike", "7 pike and 3rd", "7 at 3rd & pike", "route 7 3rd pike", "7 3rd ave pike st"]) { const o = first(q); ok(o.to.route === "7" && /3rd Ave & Pike St/.test(name(o)), `${q} -> ${text(o)}`); }
+  // for every bus and every stop it serves, typing "bus + the stop's name" must put a stop of that name first
+  for (const [r, dirs] of Object.entries(net.routes)) for (const i of new Set(dirs.flatMap((d) => d[1]))) { const q = `${r} ${net.stops[i][1]}`, o = first(q); ok(o && o.to.route === r && plain(name(o)) === plain(net.stops[i][1]), `${q} -> ${o && text(o)}`); }
+  // a stop's number finds that stop
+  for (const s of net.stops.filter((_, i) => i % 40 === 0)) { const l = options(net, s[0]); ok(l.some((o) => o.to?.stop === s[0]), `#${s[0]}`); }
+  // campus names
+  for (const q of ["UW", "uw campus", "u dub", "UW Station", "husky stadium", "red square", "the ave", "u district", "uw medical center", "u village", "uw bothell", "airport", "space needle"]) { const l = options(net, q); ok(l[0]?.head?.startsWith("Stops near") && l[1]?.to.stop, `${q} -> ${l[0]?.head}`); }
+  for (const [q, r] of [["44 uw", "44"], ["44 UW Station", "44"], ["271 uw", "271"], ["70 u district", "70"], ["7 westlake", "7"]]) if (net.routes[r]) ok(first(q).to.route === r, `${q} -> ${text(first(q))}`);
+  ok(options(net, "zzqx").length === 0, "nonsense matches nothing");
+  console.log(`${n} search checks passed`);
+}).catch((e) => { console.error(e.message); process.exit(1); });

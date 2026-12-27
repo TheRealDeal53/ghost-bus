@@ -1,5 +1,5 @@
 name: Live accuracy monitor
-# Every 3 hours: score the deployed site's predictions against real arrivals; keep the history on the `metrics` branch.
+# Every 3 hours, for 45 minutes: score the deployed site's predictions, alerts and ghosts against what buses really did; keep the history on the `metrics` branch.
 on:
   schedule: [{cron: "23 */3 * * *"}]
   workflow_dispatch:
@@ -8,7 +8,7 @@ concurrency: {group: monitor, cancel-in-progress: false}
 jobs:
   score:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -19,9 +19,9 @@ jobs:
           mkdir out && cd out && git init -q -b metrics
           git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           git pull -q origin metrics || echo "first run"
-      - run: python scripts/monitor.py https://ghost-bus-one.vercel.app out/history.jsonl
+      - run: python scripts/monitor.py https://ghost-bus-one.vercel.app out
       - name: Save history
         run: |
-          cd out && git add history.jsonl
+          cd out && git add history.jsonl routes.json
           git -c user.name=TheRealDeal53 -c user.email=177897579+TheRealDeal53@users.noreply.github.com commit -qm "metrics $(date -u +%FT%H:%MZ)"
           git push -q origin metrics

@@ -1,0 +1,77 @@
+# Architecture
+
+```
+ KCM GTFS-rt (30 s) ──► archiver ──► data/raw (raw snapshots: the source of truth, replayable)
+        │                                  │
+        │                                  ├──► Parquet lake ──► dbt + DuckDB (ghost trips, feed health)
+        │                                  │                 └─► PySpark roll-ups
+        │                                  ├──► PostGIS map-matching (GeoPandas/Shapely cross-check)
+        │                                  └──► replay ──► XGBoost correction of the official ETA (+ SHAP)
+        └─► Kafka producer ──► kcm.vehicle_positions / kcm.trip_updates
+                                   │
+                                   ▼
+            rider service (FastAPI) ── pipeline: dedupe, stale-feed check, delay join
+               │   │                      ├──► GhostDB (C++20 columnar TSDB · C API · gRPC)
+               │   │                      ├──► ghost-trip tracker
+               │   │                      └──► predictor: map-matching + Kalman lateness + incidents
+               │   └── explanations (missing trip / blocked lane / congestion / bunching / late start)
+               ▼
+   rider web page · JSON API ◄── MCP server ◄── LangGraph agent (Claude, or a free local model)
+
+ SDOT cameras (2 min) ──► faces/plates blurred in memory ──► Faster R-CNN ──► incidents
+ JAX bunching simulator ──► evolution-strategies holding policy
+```
+
+## Live deployment (Vercel)
+
+`deploy/vercel/` is the public web app: static pages plus a FastAPI function on Vercel's Python runtime.
+
+* **Live endpoints** read KCM's GTFS-realtime feeds on demand, predict arrivals, and classify every trip the
+  official feed is predicting: tracked, upcoming, late start (its bus is still on an earlier trip), canceled, or
+  **likely ghost** ([the rule and how often it is right](RESULTS.md)). The feed is cached for 20 s per instance and at the CDN, so traffic never multiplies
+  requests to the agency. If the agency's feed fails, the last good data is shown and labelled stale, predictions
+  stop after 3 min, and after 10 min the site says the feed is down.
+* **`/api/query`** runs GhostQL (SELECT and EXPLAIN only) over an archived snapshot with `libghostdb.so`,
+  built for Amazon Linux 2023 by `deploy/build_engine_linux.sh`, which runs all engine checks first.
+* **`/api/health`, `/api/metrics`** (Prometheus) and the [health page](https://ghost-bus-one.vercel.app/health).
+
+```bash
+deploy/deploy.sh    # tests, deploys, checks the live site (scripts/smoke.py), rolls back if it is not healthy
+```
+
+### Commute alerts without a database
+
+* A saved commute is one Vercel Schedule: a cron 35 min before the bus, Seattle time, carrying the stop, route, time and push address.
+* The schedule puts a message on a queue. `worker.py`, which has no public address, checks the bus, sends a notification if something is
+  wrong, and queues its own next look 4 min later. One alert of each kind per day.
+* Each browser makes its own signing key and sends it along with its push address, so there is no server secret and no account. Removing the commute deletes the schedule and everything in it.
+* Push addresses are accepted only for the browsers' own push services, so the worker cannot be aimed at another server.
+* `scripts/push_probe.py` proves it end to end on the live site with a throwaway address: the alert arrived 2.9 s after the job woke.
+
+### Found while deploying
+
+Linking libstdc++ statically into the engine without hiding its symbols let them bind
+to another C++ runtime loaded in the Python process. `istream >> uint32_t` then failed silently, so the
+engine read no segment ids from MANIFEST and served only the WAL (213K of 541K rows). The build now uses
+`-Wl,--exclude-libs,ALL`, and the engine refuses to open a table whose MANIFEST does not parse.
+
+## Components
+
+| Area | Where | What |
+|---|---|---|
+| Time-series DB | `engine/` | C++20 columnar store: route-partitioned 4096-row blocks sorted by (vehicle, ts); delta-of-delta timestamps, Gorilla XOR floats, adaptive FOR/RLE/delta integer codec; zone maps + bloom filters; mmap'd immutable segments; WAL + MANIFEST commit |
+| Query engine | `engine/src/{parser,planner,executor}.cpp` | GhostQL (SQL subset) → constant folding, dictionary resolution, predicate normalisation → block-parallel scan on a work-stealing pool with NEON/AVX2 kernels and hash aggregation |
+| LLVM backend | `engine/src/jit.cpp` | Optional: WHERE clause → LLVM IR → clang -O3 → dlopen'd fused filter kernel |
+| Interfaces | `engine/include/ghostdb/ghostdb.h`, `python/ghostbus/{db,grpc_server}.py`, `proto/` | C ABI; Python client over ctypes; gRPC service with streamed row batches |
+| Tests | `engine/tests/`, `analytics/tests/`, `python/tests/` | GoogleTest (codec fuzzing, crash recovery, differential queries), dbt data tests, pytest |
+| Ingest | `python/ghostbus/{archive,ingest,pipeline}.py` | 30 s polling, Kafka (KRaft) with raw protobuf, at-least-once consumer with idempotent dedupe |
+| Lake + warehouse | `python/ghostbus/lake.py`, `analytics/` | Archive → partitioned Parquet; dbt over DuckDB: staging, gaps-and-islands coverage, trip outcomes, ghost marts, feed health |
+| Geospatial | `python/ghostbus/{geo,geomatch}.py` | Online windowed map-matcher; PostGIS spatial joins and snapping, GeoPandas/Shapely cross-check |
+| Live prediction | `python/ghostbus/{nowcast,nowcast_data,nowcast_train,trees,schedpack}.py` | Single-poll features, point + conformal quantile trees, numpy-only inference, 1.5 MB packed schedule |
+| Prediction (replay) | `python/ghostbus/{predict,gbm,forecast}.py` | Kalman lateness filter; XGBoost correction with rolling-origin validation and SHAP; TF/Keras residual exported to ONNX |
+| Reproducibility | `python/ghostbus/asof.py` | Rebuild any route as it was at a past time from the raw archive |
+| Cameras | `python/ghostbus/{cameras,detect}.py` | Haar face/plate blur before disk; torchvision Faster R-CNN; stationary-vehicle tracking |
+| Agent | `python/ghostbus/{mcp_server,agent}.py` | MCP server over the rider API; LangGraph graph on Claude or a local Ollama model |
+| Holding RL | `python/ghostbus/holding.py` | JAX bunching simulator (jit + vmap), evolution-strategies policy search |
+| Linux / ops | `Dockerfile`, `docker-compose.yml`, `docker/`, `monitoring/` | Engine build + tests on Linux, perf/bpftrace profiling image, slim serving image; `docker compose up` runs Kafka, PostGIS, the pipeline, Prometheus with alerts and Grafana (localhost:3000) |
+| Reliability | `chaos/`, `bench/load.js`, `scripts/{e2e,smoke,monitor}.py` | Crash and corruption tests, open-loop load test, end-to-end stack test, post-deploy check, live accuracy scoring |

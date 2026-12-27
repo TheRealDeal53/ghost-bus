@@ -1,0 +1,228 @@
+# Results at a glance
+
+| Claim | Number | Evidence |
+|---|---|---|
+| Storage vs indexed PostgreSQL | **4.1 GB → 0.28 GB** for 30 M positions (14.8× smaller; 9.2× smaller than CSV) | `bench/results.json` |
+| Query latency vs indexed PostgreSQL 15 | **62× geometric-mean p95** over 7 queries (95 % CI 57–64), identical results; 36× without the query answered from stored block sums; 6.2× vs DuckDB | `bench/results.json` |
+| Arrival error vs the official feed | **1.81 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.9–14.7), on 5,025 trips of a day 12 days after training | `data/eval/nowcast_metrics.json` |
+| Predicted ranges | 79.3 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
+| Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
+| Crash safety | 60 `kill -9` during writes: 0 of 845,130 acknowledged rows lost. 12 `kill -9` of the Kafka consumer plus a corrupt message: table identical to an undisturbed run | `chaos/results/` |
+| Ghost trips (batch study) | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
+| Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
+| Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
+| Tests | 139,103 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 60 pytest; 9,289 search checks; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+
+## How each number was measured
+
+Every number comes from a script in this repo; the file each one writes is listed. Hardware: Apple M4
+laptop, 10 cores (Linux numbers: the same machine's Docker VM, 6 cores).
+
+## GhostDB vs PostgreSQL 15 and DuckDB — `bench/compare.py` → `bench/results.json`
+
+30 M rows: 540,882 real King County Metro positions (Dec 1–2, 2026) replayed with time shifts to
+70 days. The same CSV is loaded into all three. PostgreSQL gets `(route, ts)` and `(ts)` B-tree indexes plus
+covering indexes, `VACUUM ANALYZE`, 8 parallel workers and whichever JIT setting is faster per query. Every
+query must return the same answer everywhere before anything is timed. Then 200 rounds, each running every
+(query, system) pair once in a fresh random order, through each system's Python client; intervals resample whole rounds.
+
+| Query | GhostDB p50 ms | PostgreSQL p50 | DuckDB p50 | GhostDB p95 ms | PostgreSQL p95 | DuckDB p95 | p95 vs PostgreSQL | Blocks skipped |
+|---|---|---|---|---|---|---|---|---|
+| late positions per route, last 2 h | 0.27 | 7.29 | 1.49 | 0.40 | 7.89 | 2.09 | 19.8× | 7228/7261 |
+| one route, last 24 h: avg/max delay | 0.09 | 0.95 | 1.08 | 0.14 | 1.11 | 1.58 | 7.6× | 7259/7261 |
+| worst routes by avg delay, all data | 0.60 | 923.39 | 16.65 | 0.91 | 1,307.84 | 20.54 | 1,445.1× | 0/7261 |
+| buses >= 10 min late, last 15 min | 0.17 | 0.74 | 1.16 | 0.26 | 0.88 | 1.83 | 3.5× | 7259/7261 |
+| hourly delay profile, one route, all data | 1.40 | 66.45 | 13.52 | 1.79 | 76.28 | 17.06 | 42.5× | 7061/7261 |
+| distinct buses per route, last 24 h | 0.76 | 666.57 | 2.73 | 1.01 | 755.18 | 3.81 | 747.7× | 7146/7261 |
+| count late positions, all data | 4.66 | 670.68 | 4.70 | 6.41 | 905.77 | 6.45 | 141.3× | 12/7261 |
+
+Geometric mean over the seven queries, with 95 % intervals:
+
+| | p50 | p95 |
+|---|---|---|
+| vs PostgreSQL 15 | **73×** (72–74) | **62×** (57–64) |
+| vs DuckDB 2.0 | **6.4×** (6.3–6.5) | **6.2×** (5.7–6.6) |
+
+How to read it:
+
+* **One query is special.** "Worst routes, all data" decodes no sealed block: each one stores its columns' sums, and a block
+  holds one route, so the answer comes from 7261 block headers. PostgreSQL would need a materialized view for that.
+  Without this query the p95 geometric mean against PostgreSQL is **36.4×**.
+* **A plain full scan is a tie with DuckDB** (the last row): both decode and filter 30 M integers at the same speed.
+* **The machine was quiet enough to believe it:** GhostDB timed against itself under a second name came out at
+  0.995 (0.98–1.01).
+
+The Dec 14 version of this table said 21×. The engine changed since (block sums, grouping by runs of equal keys, time
+pruning over flat arrays, results handed to Python a column at a time), and so did the method, so the two are not comparable.
+
+**Storage:** 9.3 bytes/row: 0.28 GB versus 4.13 GB for PostgreSQL with its indexes (14.8×), 10.8×
+smaller than the PostgreSQL heap, 9.2× smaller than the CSV. Load: 26 s versus 29 s COPY + 50 s
+indexing. DuckDB loads faster (6 s) and takes 0.70 GB, 2.5× GhostDB's size.
+
+## Where the time goes — `docker/profile.sh` (Linux, perf + bpftrace) → `data/profile/`
+
+Measured before the Dec 26 engine changes, which it motivated. perf (on-CPU sampling) over the engine benchmark queries: 35 % in hash aggregation (`AggTable::group`
++ `update_agg`), 16 % decoding integer columns, 7 % decoding Gorilla floats, 10 % in malloc/free. An
+eBPF probe on `sched_switch` measures what sampling cannot see, time spent off the CPU: workers were
+blocked only **3.9 %** of the time, and 95 % of context switches were preemptions of runnable threads.
+The thread pool is compute-bound, not lock- or I/O-bound, so the on-CPU profile is the whole story.
+
+Engine modes (`bench/engine_modes.py`): 5.0–7.3× from 1 → 10 threads. NEON filter kernels are
+1.8–3.5× faster than scalar in isolation but 1.1–1.3× end to end, and the LLVM fused-filter backend
+gives no measurable gain — both because scans are decode- and aggregation-bound, as the profile shows.
+
+## Live arrival model — `ghostbus.nowcast_train` → `data/eval/nowcast_metrics.json`
+
+The model that serves riders. Every feature comes from **one** poll of the agency's feeds, so a stateless
+serverless function computes exactly what training computed, with the same file (`nowcast.py`; a test compares them).
+
+* **Model:** gradient-boosted trees on absolute error correct the official time, using GPS map-matched lateness,
+  observed lateness at the last stops and its trend, distance and stops left, the bus ahead, and the network's
+  lateness now. Two quantile models, widened per horizon by conformal calibration, give the likely range.
+* **Test:** trained on Dec 1–2, tested on all of Dec 14. Intervals resample whole trips, because predictions
+  within a trip are not independent. Stops due in the last 15 min of the archive are left out: a bus still on its
+  way has no recorded arrival, and dropping only the late ones would flatter every estimate.
+* **Truth:** scored against the time the agency recorded and, separately, against when the GPS track reached the
+  stop. Both agree: −13.7 % and −13.4 %.
+* **Not an artefact of a constant bias:** shifting the official time by its best constant gains 0 %.
+
+| Minutes ahead | Official MAE | Ghost Bus MAE | Better by |
+|---|---|---|---|
+| 0–2 | 0.97 | 0.71 | 26.8 % (24.4–29.0) |
+| 2–5 | 1.27 | 1.03 | 18.4 % (17.0–20.1) |
+| 5–10 | 1.62 | 1.39 | 14.6 % (13.5–15.7) |
+| 10–15 | 1.96 | 1.71 | 13.0 % (12.2–13.9) |
+| 15–20 | 2.24 | 1.97 | 12.0 % (11.0–12.9) |
+| 20–30 | 2.59 | 2.29 | 11.4 % (10.3–12.5) |
+
+| Rider's view, 10 min ahead | Official | Ghost Bus |
+|---|---|---|
+| within 2 min | 66.7 % | 72.6 % |
+| 90th-percentile error | 3.72 min | 3.20 min |
+| bus comes 2+ min *before* the time shown | 15.6 % | 11.4 % |
+
+Limits: one full test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
+so its own score comes from the live monitor (`scripts/monitor.py`), which shares no code with the model.
+
+## Is a "likely ghost" really a ghost? — `ghostbus.alerts_eval` → `data/eval/alerts_metrics.json`
+
+The live site cannot wait for a trip to end before it warns someone, so its rule is a prediction, and it has a precision. The rule
+is replayed poll by poll over the archive; a flag is right when no bus ever reported on that trip.
+
+| | Flagged | Never had a bus | Precision (95 % CI) |
+|---|---|---|---|
+| first rule, Dec 1–2 | 421 | 73 | 17 % |
+| current rule, Dec 1–2 (used to choose it) | 27 | 21 | 78 % |
+| **current rule, Dec 14 (held out)** | **15** | **11** | **73 %** (48–89) |
+| current rule, all three days | 42 | 32 | 76 % (62–86) |
+
+The first rule flagged trips whose bus was only late to start, and trips near their end. The current one waits 15 min, remembers
+which trips had a bus today, and stays silent when the agency already expects the bus late.
+
+It misses most of them: of 130 trips with no GPS at all, 32 were flagged. The others are shown as "no GPS yet", "starts late" or
+"canceled", or left the feed too soon. And no GPS is not proof of no bus: a bus with a dead unit looks the same. The sample is small, so the live
+monitor keeps counting.
+
+## Commute alerts — `ghostbus.alerts_eval` → `data/eval/alerts_metrics.json`
+
+3,278 imaginary commutes on Dec 14, checked every 4 min from 20 min before the bus as the real job does, with a model trained on
+Dec 1–2. The outcome is known for 3,046.
+
+| Alert | Right when | Sent | Right |
+|---|---|---|---|
+| late | it was 3+ min late | 544 | 89.7 % (median 8 min of warning) |
+| early | it came 1+ min early | 289 | 74.0 % (median 16 min of warning) |
+| no bus on GPS, not left yet, or canceled | no bus, or late as defined in the script | 16 | 15 of 16 |
+| **all** | | **849** | **84.5 %** (81.9–86.7) |
+
+They caught 69 % of buses 5+ min late, 73 % of buses 2+ min early, and 8 of the 33 trips that never had a bus. For buses that were fine, they
+stayed quiet 92 % of the time.
+
+## Accuracy for each route — `ghostbus.route_report` → `data/eval/route_metrics.json`
+
+Same test as the arrival model, split by route. 100 routes had at least 15 buses to score: Ghost Bus was measurably better than the official
+feed on 80, measurably worse on none, and 20 show no proven difference (the D Line, for one). Each route has
+[a page to share](https://ghost-bus-one.vercel.app/?view=accuracy&route=44).
+
+## On the live site — `scripts/monitor.py` → the `metrics` branch
+
+Every 3 hours a script that shares no code with the site records what riders are told, watches for 45 min, and scores arrivals, imaginary
+commuters' alerts and likely ghosts. Results are on the [health page](https://ghost-bus-one.vercel.app/health).
+
+The first run (Dec 26, 1,230 predictions) read 1.36 min against 1.63 for the official feed, but 22 % of predictions had no known arrival. The
+monitor now watches longer and, where the agency recorded no arrival, uses the moment GPS shows the bus within 60 m of the stop. Replayed
+on four archived windows, 7–16 % stay unknown. In nearly all of those the bus stopped reporting on the trip before the stop. They are counted with their reason, never dropped
+silently.
+
+## Reliability — `chaos/`, `bench/load.js`, `python/tests/test_live_api.py`
+
+What breaking it on purpose found, all fixed and now covered by a test:
+
+* A crash between storing rows and remembering the last report per bus stored a redelivered snapshot twice. The
+  consumer now asks the table itself what it holds.
+* One undecodable message stopped the consumer for good, and one missing half-snapshot stopped offsets from ever
+  being committed. Bad messages now go to `data/deadletter`; halves are dropped after 2 min.
+* The feed sometimes sends NaN coordinates, which passed the "is it 0,0" check.
+* Every feed refresh stalled all requests for 1–2 s, invisible to a closed-loop test. Under an open-loop load of
+  200/s, p95 fell from 1,634 ms to 3 ms once requests stopped waiting for the refresh.
+* On x86 the LLVM backend passed an ARM-only flag, and a failed compile failed the query. It now interprets instead.
+* The site showed buses waiting at their first stop as up to 28 min *early*, reading a layover as progress.
+
+## Earlier study: replay-based model with SHAP — `ghostbus evaluate` + `ghostbus gbm` → `data/eval/`
+
+Ground truth is when the bus's map-matched GPS trajectory actually reaches the stop. The replay covers
+4.2 M predictions on 13,094 trips across three service days.
+
+* **Kalman filter alone:** 6.3 % *worse* than the official feed (MAE 124.5 s vs 117.1 s). An earlier,
+  36-minute evaluation had suggested it was better; the larger sample says otherwise.
+* **XGBoost correction of the official ETA** (features: our GPS-tracked lateness, trend, speed and
+  uncertainty, the official ETA, distance and horizon to the stop, time of day, camera incidents):
+
+| Validation | Official MAE | Ghost Bus MAE | Better |
+|---|---|---|---|
+| rolling origin, 5 folds, 10-min horizon (Dec 1–2) | 1.91 min | 1.71 min | 5 of 5 folds |
+| unseen later day (Dec 14), 10-min horizon, 583 trips | 1.73 min | 1.46 min | **15.7 %** |
+| unseen later day, all horizons ≤ 30 min, 741 trips | 1.62 min | 1.35 min | 17.2 % |
+
+Folds train only on earlier data with a 30-minute embargo, and no trip appears on both sides. SHAP on
+the largest 1 % of remaining errors (> 5.7 min): the strongest driver is disagreement between our
+GPS-tracked lateness and the official ETA (mean |SHAP| 84 s versus 16 s on typical predictions),
+followed by distance and horizon to the stop.
+
+## Ghost trips — `analytics/` (dbt over DuckDB) → `data/dbt/ghostbus.duckdb`
+
+A trip counts as a ghost only if the official feed kept predicting it to riders past its start + 10 min,
+no vehicle ever reported on it, its assigned bus was not still on an earlier trip, and its whole
+scheduled window sits inside an unbroken stretch of fresh feed coverage (gaps-and-islands over the
+poll history). Without that last rule, our own collection gaps and stale feeds would look like
+missing buses.
+
+Over 19,252 predicted trips: **75 ghosts on 17 routes**, which is 1.9 % of the 3,867 trips that could
+be fully observed. Separately: 56 announced cancellations, 105 late appearances, and 6,641 trips
+excluded because coverage broke. The South Lake Union Streetcar accounts for 30 of the ghosts.
+
+Feed health: positions arrive a median 47 s (p95 66 s) after the bus reported them; 5.4 % of reports
+repeat across polls and are deduplicated; feeds are marked stale after 90 s.
+
+## Map-matching — `ghostbus geomatch` (PostGIS) → `data/eval/geomatch.json`
+
+647,023 deduplicated positions joined to their trip's shape in PostGIS (UTM 10N). 7.2 % lie more than
+20 m off the published shape; 83 % of those (within 150 m) are snapped onto it and the rest are rejected
+as off-route. GeoPandas/Shapely reproduce the PostGIS distances within 1 m for 100 % of a 50,000-position
+sample, and the online matcher used for live prediction agrees on position along the route within 1 %
+of route length for 99.6 %.
+
+## Roll-ups — `bench/rollup.py` → `bench/rollup.json`
+
+Route-by-hour reliability over the 30 M rows, on the same Parquet input, results checked identical:
+pandas 13.0 s, PySpark (10 cores) 5.2 s, DuckDB 0.23 s.
+
+## Holding policy — `ghostbus holding --route 7` → `data/models/holding_results.json`
+
+Simulator calibrated to Route 7 (70 stops, 240 s headway, 26 buses), 300 held-out episodes:
+
+| Policy | Avg rider wait | Headway CV | Bunched headways | Hold / stop |
+|---|---|---|---|---|
+| no holding | 370 s | 0.89 | 31.7 % | 0 s |
+| headway rule (0.8 × target) | 230 s | 0.59 | 0.00 % | 9.5 s |
+| learned (ES) | 175 s | 0.20 | 0.02 % | 7.8 s |

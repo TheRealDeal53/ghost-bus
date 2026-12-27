@@ -47,15 +47,16 @@ class World:
                 return t, o + t.start + t.off
         raise AssertionError("no such trip")
 
-    def add(self, t, sched, late=0, bus=True, vehicle=None, canceled=False, first_seen=None, on_trip=None, lat=None):
+    def add(self, t, sched, late=0, bus=True, vehicle=None, canceled=False, first_seen=None, on_trip=None, lat=None, assigned=True, upto=None):
         vid = vehicle or f"v{len(self.tu.entity)}"
         e = self.tu.entity.add(id=f"t{t.trip_id}")
         e.trip_update.trip.trip_id, e.trip_update.trip.start_date, e.trip_update.trip.route_id = t.trip_id, DAY, t.route
-        e.trip_update.vehicle.id = vid
+        if assigned:
+            e.trip_update.vehicle.id = vid
         if canceled:
             e.trip_update.trip.schedule_relationship = 3
         cur = int(np.searchsorted(sched + late, NOW, "right"))
-        for i in range(max(0, cur - 2), len(sched)):
+        for i in range(max(0, cur - 2), len(sched) if upto is None else upto(cur)):
             s = e.trip_update.stop_time_update.add(stop_sequence=int(t.seq[i]))
             s.arrival.time = int(first_seen if i == 0 and first_seen else sched[i] + late)
         if bus:
@@ -91,7 +92,8 @@ def w(monkeypatch):
     world = World(api)
     monkeypatch.setattr(api, "time", types.SimpleNamespace(time=lambda: world.t, perf_counter=__import__("time").perf_counter, sleep=lambda s: None))
     monkeypatch.setattr(api.urllib.request, "urlopen", world.urlopen)
-    world.get = lambda u, code=200: _get(TestClient(api.app, raise_server_exceptions=False), u, code)
+    world.http = TestClient(api.app, raise_server_exceptions=False)
+    world.get = lambda u, code=200: _get(world.http, u, code)
     return world
 
 
@@ -108,7 +110,7 @@ def status(w, t):
 def test_every_trip_status(w):
     run, ghost, soon, fresh, late, cancel, prev = (w.pick(*r) for r in [(-1200, -900), (-1500, -900), (300, 900), (-500, -60), (-1200, -700), (-1200, -700), (-3000, -1500)])
     w.add(*run, late=120)
-    w.add(*ghost, bus=False)
+    w.add(*ghost, bus=False, assigned=False)
     w.add(*soon, bus=False)
     w.add(*fresh, bus=False)
     vid = w.add(*prev, late=600)
@@ -117,6 +119,34 @@ def test_every_trip_status(w):
     got = [status(w, x[0]) for x in (run, ghost, soon, fresh, late, cancel)]
     assert got == ["tracked", "likely_ghost", "upcoming", "upcoming", "late_start", "canceled"]
     assert [g["trip"] for g in w.get("/api/ghosts")["ghosts"]] == [ghost[0].trip_id]
+
+
+def test_what_only_looks_like_a_ghost(w):
+    """Replaying the archive showed most "ghosts" were not: finished trips the feed still listed, buses with a silent GPS,
+    and departures the agency already expected to be late."""
+    done, silent, lost, lateknown, real = (w.pick(*r) for r in [(-2400, -1500), (-1500, -1000), (-1500, -1000), (-1500, -1000), (-1500, -1000)])
+    w.add(*done, bus=False, assigned=False, upto=lambda cur: cur)      # nothing left ahead
+    w.add(*silent, bus=False)                                          # a vehicle is assigned, but it is not reporting
+    w.add(*lost, bus=False, assigned=False)
+    w.api._seen[DAY] = {lost[0].trip_id: NOW - 900}                    # it reported 15 minutes ago
+    w.add(*lateknown, late=1500, bus=False, assigned=False)
+    w.add(*real, bus=False, assigned=False)
+    assert [status(w, x[0]) for x in (done, silent, lost, lateknown, real)] == ["ended", "no_gps", "no_gps", "late_start", "likely_ghost"]
+    assert len(w.get("/api/ghosts")["ghosts"]) == 1
+
+
+def test_memory_is_shared_between_instances_and_survives_a_broken_cache(w, monkeypatch):
+    box = {f"seen-{DAY}": ["elsewhere"]}
+    store = types.SimpleNamespace(get=box.get, set=lambda k, v, o: box.__setitem__(k, v))
+    monkeypatch.setattr(w.api, "_cache", lambda: store)
+    t, sched = w.pick(-1300, -800)
+    w.add(t, sched)
+    w.get("/api/summary")
+    assert box[f"seen-{DAY}"] == sorted(["elsewhere", t.trip_id]) and "elsewhere" in w.api._seen[DAY]
+    w.api._shared["wrote"] = 0
+    monkeypatch.setattr(w.api, "_cache", lambda: 1 / 0)
+    w.advance(30)
+    assert w.get("/api/summary")["buses_reporting"] == 1
 
 
 def test_layover_is_waiting_not_early(w):
@@ -193,11 +223,13 @@ def test_outage_does_not_hammer_the_agency(w):
     w.advance(30, feed=False)
     for _ in range(50):
         w.get("/api/summary")
-    assert w.hits - h <= 2
+    assert w.hits - h <= 4  # both files, one retry each, however many riders ask
 
 
-def test_nobody_waits_for_a_slow_agency(w):
-    """Found by the load test: every refresh used to stall all requests for 1-2 s."""
+def test_one_request_refreshes_and_nobody_else_waits(w):
+    """Two regressions. Every refresh used to stall all requests for 1-2 s. Then a background thread did the refresh, and
+    the serverless platform froze it half way: the live site reported a refresh of 91 s. So: one request does the work
+    inside its own lifetime, the others get the previous snapshot at once, and no thread outlives the responses."""
     import threading
     import time
     w.add(*w.pick(-1300, -800))
@@ -205,16 +237,36 @@ def test_nobody_waits_for_a_slow_agency(w):
     gate, normal = threading.Event(), w.api.urllib.request.urlopen
     w.api.urllib.request.urlopen = lambda *a, **k: (gate.wait(10), normal(*a, **k))[1]
     w.advance(30)
+    got = []
+    first = threading.Thread(target=lambda: got.append(w.get("/api/summary")["feed_time"]))
+    first.start()
+    while not w.api._lock.locked():
+        time.sleep(.001)
     t = time.perf_counter()
     for _ in range(20):
         assert w.get("/api/summary")["feed_time"] == NOW  # the previous snapshot, at once
-    assert time.perf_counter() - t < 1
+    assert time.perf_counter() - t < 1 and not got
     gate.set()
-    for _ in range(100):
-        if w.get("/api/summary")["feed_time"] == NOW + 30:
-            break
-        time.sleep(.02)
-    assert w.get("/api/summary")["feed_time"] == NOW + 30
+    first.join(5)
+    assert got == [NOW + 30] and not w.api._lock.locked()  # the request that refreshed has the new data, and nothing is left running
+
+
+def test_a_slow_refresh_is_not_called_healthy(w):
+    w.add(*w.pick(-1300, -800))
+    from_health = lambda: TestClient(w.api.app).get("/api/health").json()  # the engine check depends on where the tests run
+    assert from_health()["checks"]["refresh"]["ok"]
+    w.api._feed["refresh_ms"] = 91_568.0
+    d = from_health()
+    assert d["checks"]["refresh"]["ok"] is False and d["ok"] is False
+
+
+def test_search_finds_what_was_typed():
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    r = subprocess.run(["node", str(ROOT / "python" / "tests" / "search.test.js")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
 
 
 def test_bad_input_is_a_clear_4xx(w):
