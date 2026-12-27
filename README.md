@@ -7,7 +7,9 @@
 
 **Use it now, for Seattle and King County: [ghost-bus-one.vercel.app](https://ghost-bus-one.vercel.app)**
 
-![Typing a bus and a stop, and getting one answer](docs/demo.gif)
+[![Typing a bus and a stop, and getting one answer](docs/demo.gif)](docs/demo.mp4)
+
+*Recorded from the live site on 26 December 2026, including a real ghost bus. [As a video](docs/demo.mp4), 35 seconds.*
 
 Transit apps keep counting down to buses that never show up. Type "7 3rd and pike" and Ghost Bus gives one answer, checked against live GPS: yes, no, or
 take the next one instead, and when to be at the stop. It can also warn your phone before you leave when your usual bus is missing or late.

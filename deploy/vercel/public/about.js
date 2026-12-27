@@ -45,7 +45,7 @@ const EXAMPLES = [["Most delayed routes", "SELECT route, count(*), avg(delay) FR
   ["Buses per route", "SELECT route, count_distinct(vehicle) FROM positions GROUP BY route ORDER BY count_distinct(vehicle) DESC LIMIT 10"],
   ["Show the plan", "EXPLAIN SELECT count(*) FROM positions WHERE delay > 10m AND route = '100001'"]];
 let NAMES = {};
-const cell = (c, v) => v == null ? "" : c === "route" && NAMES[v] ? esc(NAMES[v]) : c === "t" || c === "ts" ? esc(new Date(v).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })) : typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)) : esc(v);
+const cell = (c, v) => v == null ? "" : c === "route" && NAMES[v] ? esc(NAMES[v]) : c === "t" || c === "ts" ? esc(new Date(v).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })) : typeof v === "number" && /delay/.test(c) && !/count/.test(c) ? `${(v / 60).toFixed(1)} min` : typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)) : esc(v);
 async function runQuery() {
   $("qout").innerHTML = '<p class="qstats">Running…</p>';
   try {
