@@ -1,4 +1,4 @@
-"""Run an exported XGBoost model with numpy alone (the site cannot carry the 100+ MB wheel).
+"""Run an exported XGBoost model with numpy alone, so the site needs neither XGBoost nor SciPy (42 MB to download at the least).
 
 Same rule as XGBoost: go left when x < threshold, missing values follow the learned
 default. Parity with XGBoost is asserted at export time and in the tests."""
