@@ -7,16 +7,21 @@
 * data/ghostdb.tar     GhostDB snapshot of the archive (queried live by the C++ engine)
 * api/_*.py            shared code copied verbatim from python/ghostbus
 * public/stops.json    stop names and positions, for on-device "near me" and search
+* public/routes.json   each route's directions and their stops (positions in stops.json), for the bus + stop search
 * public/results.json  measured results shown on the pages
 """
 import json
 import shutil
+import sys
 import tarfile
 from pathlib import Path
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "python"))
+from ghostbus.schedpack import Pack  # noqa: E402
+
 OUT = ROOT / "deploy" / "vercel"
 MODELS, EVAL = ROOT / "data" / "models", ROOT / "data" / "eval"
 for d in ("data", "api", "public"):
@@ -31,6 +36,9 @@ meta = json.loads(z["meta"].tobytes().decode())
 served = np.unique(z["pat_stop"])
 stops = [[meta["stops"][i], meta["stop_names"][i], round(float(z["stop_lat"][i]), 5), round(float(z["stop_lon"][i]), 5)] for i in served]
 (OUT / "public" / "stops.json").write_text(json.dumps(stops, separators=(",", ":")))
+at = {int(i): k for k, i in enumerate(served)}
+routes = {r: [[head, [at[i] for i in ix]] for head, ix in ds] for r, ds in Pack(MODELS / "schedpack.npz").directions().items()}
+(OUT / "public" / "routes.json").write_text(json.dumps(routes, separators=(",", ":")))
 
 # one archive instead of a directory: Vercel's function bundler dropped the *.gdb segment files
 shutil.rmtree(OUT / "data" / "ghostdb", ignore_errors=True)

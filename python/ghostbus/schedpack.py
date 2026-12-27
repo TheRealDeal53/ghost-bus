@@ -9,6 +9,7 @@ differ between them.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import sys
 from pathlib import Path
@@ -96,7 +97,7 @@ class Pack:
         self.ix = {t: i for i, t in enumerate(z["trip_ids"].tolist())}
         self.stop_index = {s: i for i, s in enumerate(self.meta["stops"])}
         self.sx, self.sy = to_xy(self.shape_lat, self.shape_lon)
-        self._shape, self._trip = {}, {}
+        self._shape, self._trip, self._svc = {}, {}, {}
 
     def trip(self, tid: str) -> Trip | None:
         t = self._trip.get(tid)
@@ -115,6 +116,46 @@ class Pack:
             t.shape = int(self.pat_shape[pa])
             self._trip[tid] = t
         return t
+
+    def directions(self) -> dict[str, list[tuple[str, list[int]]]]:
+        """Route name -> [(where it goes, stop indices in travel order)], one entry per direction.
+
+        A direction's patterns differ (short turns, branches): start from the most used one and
+        slot the stops that only other patterns serve in after the stop they follow."""
+        out: dict[str, list] = {}
+        for r, name in enumerate(self.meta["route_names"]):
+            for d in (0, 1):
+                m = (self.trip_route == r) & (self.trip_dir == d)
+                if not m.any():
+                    continue
+                pats, n = np.unique(self.prof_pat[self.trip_prof[m]], return_counts=True)
+                stops: list[int] = []
+                for p in pats[np.argsort(-n, kind="stable")]:
+                    at = 0
+                    for s in self.pat_stop[self.pat_end[p]:self.pat_end[p + 1]].tolist():
+                        if s in stops:
+                            at = stops.index(s) + 1
+                        else:
+                            stops.insert(at, s)
+                            at += 1
+                heads: dict[str, int] = {}
+                for h, k in zip(*np.unique(self.trip_head[m], return_counts=True)):
+                    label = self.meta["heads"][h].split(" Via ")[0]
+                    heads[label] = heads.get(label, 0) + int(k)
+                out.setdefault(name, []).append((" / ".join(sorted(heads, key=lambda x: -heads[x])[:2]), stops))
+        return out
+
+    def services(self, yyyymmdd: str) -> np.ndarray:
+        """Which services run on this date (bool per service)."""
+        on = self._svc.get(yyyymmdd)
+        if on is None:
+            day = dt.datetime.strptime(yyyymmdd, "%Y%m%d").strftime("%A").lower()
+            run = {c["service_id"] for c in self.meta["calendar"] if c[day] == "1" and c["start_date"] <= yyyymmdd <= c["end_date"]}
+            for sid, date, kind in self.meta["calendar_dates"]:
+                if date == yyyymmdd:
+                    (run.add if kind == "1" else run.discard)(sid)
+            on = self._svc[yyyymmdd] = np.array([s in run for s in self.meta["services"]])
+        return on
 
     def shape(self, i: int):
         s = self._shape.get(i)

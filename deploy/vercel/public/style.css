@@ -31,7 +31,7 @@ h1 em { font-style: normal; color: var(--ghost); }
 .stat .n { font-size: 28px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
 .stat .l { color: var(--muted); font-size: 13px; }
 .stat.ghost .n { color: var(--ghost); }
-.grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; }
+.grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 16px; }
 .grid.even { grid-template-columns: 1fr 1fr; margin-top: 16px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; min-width: 0; }
 .card h2 { font-size: 16px; margin: 0 0 2px; letter-spacing: -.005em; }
@@ -45,12 +45,23 @@ input, textarea { width: 100%; font: inherit; font-size: 16px; color: var(--ink)
 textarea { font: 13px/1.5 var(--mono); min-height: 74px; resize: vertical; }
 button { font: inherit; color: var(--ink); cursor: pointer; }
 .btn { font-size: 13.5px; font-weight: 550; border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 8px 14px; min-height: 38px; }
+#save { white-space: nowrap; flex: none; }
 .btn:hover { border-color: var(--ink); }
 .btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.results { display: grid; gap: 2px; margin-top: 6px; }
-.results button { text-align: left; background: none; border: 0; padding: 9px 8px; border-radius: 8px; }
-.results button:hover, .results button:focus-visible { background: var(--chip); }
+.find { display: grid; grid-template-columns: 112px 1fr; gap: 10px; }
+.find label { font-size: 13px; font-weight: 600; color: var(--muted); display: grid; gap: 4px; min-width: 0; }
+.find input { font-size: 18px; font-weight: 550; padding: 11px 12px; } .find input::placeholder { font-weight: 400; font-size: 16px; color: var(--faint); }
+.results { margin-top: 8px; max-height: 340px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.results .opt { padding: 9px 10px; border-radius: 8px; cursor: pointer; } .results .opt[aria-selected="true"], .results .opt:hover { background: var(--chip); }
+.results .head { font-size: 13px; font-weight: 600; color: var(--muted); padding: 8px 10px 4px; }
+.note { margin: 8px 0; font-size: 14px; color: var(--muted); } .note:empty { margin: 5px 0; }
+.at { justify-content: space-between; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); flex-wrap: nowrap; }
+.answer { margin: 10px 0 14px; padding: 16px; border-radius: 14px; background: var(--bg); } .answer.live { background: color-mix(in srgb, var(--ok) 11%, var(--surface)); }
+.answer p { margin: 4px 0 0; } .answer .big { margin: 0; font-size: 54px; line-height: 1; font-weight: 750; letter-spacing: -.035em; } .answer .big span { font-size: 24px; letter-spacing: -.01em; }
+.answer .to { font-weight: 600; font-size: 16px; margin-top: 8px; } .answer .warnline { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ghost); }
+#arrivals h3 { font-size: 14px; margin: 0; } #every { margin-top: 10px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 small, .small { font-size: 13px; color: var(--muted); }
 .arr { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); width: 100%; background: none; border-width: 0 0 1px; text-align: left; }
 .arr:last-child { border-bottom: 0; }
@@ -92,5 +103,5 @@ footer { padding: 40px 0 56px; color: var(--muted); font-size: 13.5px; max-width
 .chart { position: relative; } .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
 .chart .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12.5px; padding: 6px 9px; border-radius: 8px; white-space: nowrap; opacity: 0; }
 .key { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-bottom: 6px; } .key i { display: inline-block; width: 14px; height: 2px; vertical-align: 4px; margin-right: 5px; }
-@media (max-width: 940px) { .grid, .grid.even { grid-template-columns: 1fr; } .findings { grid-template-columns: 1fr 1fr; } .stopcard { order: -1; } }
+@media (max-width: 940px) { .grid, .grid.even { grid-template-columns: 1fr; } .findings { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 560px) { .stats { grid-template-columns: 1fr 1fr; } .findings { grid-template-columns: 1fr; } #map { height: 400px; } }

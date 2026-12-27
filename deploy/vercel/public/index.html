@@ -20,24 +20,27 @@
 
 <div class="intro">
   <h1>Is your bus <em>actually</em> coming?</h1>
-  <p>Transit apps show times for buses that nobody is driving. Ghost Bus checks every King County Metro trip against live GPS and predicts when the real ones will arrive.</p>
+  <p>Type your bus and your stop. Ghost Bus checks it against live GPS and tells you when it will really arrive.</p>
 </div>
 
 <div class="grid">
+  <div class="card stopcard">
+    <form class="find" id="find" autocomplete="off" role="search" aria-label="Find your bus">
+      <label for="bus">Bus<input id="bus" placeholder="7 or E Line" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocapitalize="characters" spellcheck="false" enterkeyhint="next"></label>
+      <label for="q">Stop<input id="q" placeholder="3rd &amp; Pike, or 575" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" spellcheck="false" enterkeyhint="search"></label>
+    </form>
+    <div class="results" id="results" role="listbox" aria-label="Matches" hidden></div>
+    <p class="note" id="note" role="status"></p>
+    <div class="row"><button class="btn" id="near" type="button">Use my location</button><span class="row" id="saved"></span></div>
+    <div id="arrivals"></div>
+    <p class="sr" id="say" aria-live="polite"></p>
+  </div>
   <div class="card">
     <div class="mapbar"><h2 style="flex:1 1 auto">The fleet right now</h2>
       <input id="route" list="routes" placeholder="Filter by route" aria-label="Filter the map by route" autocomplete="off"><datalist id="routes"></datalist>
       <button class="btn" id="clear" hidden>Show all</button></div>
     <div id="map" role="region" aria-label="Map of live buses"></div>
     <div class="legend"><span><i style="background:var(--ok)"></i>on time</span><span><i style="background:var(--warn)"></i>5–10 min late</span><span><i style="background:var(--accent)"></i>10+ min late</span><span><i style="background:var(--faint)"></i>waiting to depart, or not on a trip</span><span>Tap a bus for its next stops.</span></div>
-  </div>
-  <div class="card stopcard">
-    <h2>When is my bus?</h2>
-    <p class="sub">Your location stays on this device.</p>
-    <input id="q" placeholder="Stop name or number" autocomplete="off" aria-label="Search for a stop">
-    <div class="row" style="margin-top:8px"><button class="btn" id="near">Stops near me</button><span class="row" id="saved"></span></div>
-    <div class="results" id="results"></div>
-    <div id="arrivals" style="margin-top:8px" aria-live="polite"><p class="empty">Pick a stop to see its next buses.</p></div>
   </div>
 </div>
 

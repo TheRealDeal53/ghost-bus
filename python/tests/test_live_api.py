@@ -228,6 +228,42 @@ def test_bad_input_is_a_clear_4xx(w):
         assert c.post("/api/query", json={"sql": sql}).status_code == 400
 
 
+def test_one_bus_at_one_stop(w):
+    t, sched = w.pick(-1500, -900, stops=20)
+    vid = w.add(t, sched, late=180)
+    i = int(np.searchsorted(sched, NOW + 900))
+    stop = w.api.PACK.meta["stops"][t.stop[i]]
+    d = w.get(f"/api/arrivals?stop_id={stop}&route={t.route_name}&horizon_min=120")
+    assert vid and d["route"] == t.route_name and [a["trip"] for a in d["arrivals"]] == [t.trip_id]
+    assert all(a["route"] == t.route_name for a in d["arrivals"])
+    times = [x["time"] for x in d["scheduled"]]
+    assert len(times) == 3 and times == sorted(times) and times[0] > NOW
+    assert not any(abs(x - sched[i]) < 1 for x in times), "a trip already listed live is not repeated"
+    assert all(a["trip"] != t.trip_id for a in w.get(f"/api/arrivals?stop_id={stop}&route=E Line")["arrivals"])
+    w.get(f"/api/arrivals?stop_id={stop}&route=nope", 404)
+
+
+def test_timetable_agrees_with_a_slow_reading_of_the_schedule(w):
+    P, o = w.api.PACK, w.api.nc.origin(DAY)
+    t, _ = w.pick(600, 3600, stops=20)
+    si, on = int(t.stop[5]), P.services(DAY)
+    want = sorted(o + x.start + x.off[k] for x in map(P.trip, P.ix) if x.route_name == t.route_name and on[x.svc] for k in np.nonzero(x.stop[:-1] == si)[0]
+                  if o + x.start + x.off[k] > NOW)
+    got = [x["time"] for x in w.api.timetable(si, w.api.route_ids(t.route_name), NOW, set())]
+    assert got == want[:3]
+
+
+def test_search_lists_cover_every_route_and_stop(w):
+    stops, routes = (json.loads((SITE / "public" / f).read_text()) for f in ("stops.json", "routes.json"))
+    P, at = w.api.PACK, {s[0]: i for i, s in enumerate(stops)}
+    assert set(routes) == set(P.meta["route_names"])
+    listed = {(r, i) for r, ds in routes.items() for _, ix in ds for i in ix}
+    assert {i for _, i in listed} == set(range(len(stops)))
+    for tid in list(P.ix)[::50]:
+        t = P.trip(tid)
+        assert all((t.route_name, at[P.meta["stops"][s]]) in listed for s in t.stop)
+
+
 def test_metrics_exposition_parses(w):
     from prometheus_client.parser import text_string_to_metric_families
     w.add(*w.pick(-1300, -800))

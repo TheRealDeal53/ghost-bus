@@ -17,6 +17,7 @@ once it is too old to trust. /api/query runs GhostQL on archived positions in th
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import os
@@ -52,6 +53,7 @@ BANDS = np.array([0, 2, 5, 10, 15, 20, 30.01])
 
 PACK = Pack(ROOT / "data" / "schedpack.npz")
 NAMES = PACK.meta["stop_names"]
+TRIP_IDS = list(PACK.ix)
 ROUTE_NAME = dict(zip(PACK.meta["routes"], PACK.meta["route_names"]))
 
 
@@ -324,10 +326,7 @@ def path(a: int, b: int, tol: float = 6.0) -> list:
 
 @app.get("/api/route")
 def route(route: str = Query(..., max_length=60)):
-    rid = [i for i, n in enumerate(PACK.meta["route_names"]) if n.lower() == route.lower()]
-    if not rid:
-        raise HTTPException(404, "unknown route")
-    m = np.isin(PACK.trip_route, rid)
+    m = np.isin(PACK.trip_route, route_ids(route))
     sh, n = np.unique(PACK.pat_shape[PACK.prof_pat[PACK.trip_prof[m]]], return_counts=True)
     keep = sh[np.argsort(-n)][:6]
     return cached({"route": route, "paths": [path(PACK.shape_end[i], PACK.shape_end[i + 1]) for i in keep]}, s_maxage=86400)
@@ -357,15 +356,43 @@ def stops(q: str = Query(..., min_length=2, max_length=80)):
     return cached([{"stop_id": i, "name": n} for i, n in zip(PACK.meta["stops"], NAMES) if ql in n.lower() or i == q][:12], s_maxage=86400)
 
 
+def route_ids(name: str) -> list[int]:
+    ids = [i for i, n in enumerate(PACK.meta["route_names"]) if n.lower() == name.lower()]
+    if not ids:
+        raise HTTPException(404, "unknown route")
+    return ids
+
+
+def timetable(si: int, rids: list[int], now: float, skip: set, n: int = 3) -> list[dict]:
+    """The next n scheduled departures of a route from a stop, for when nothing is live yet."""
+    out, today = [], dt.datetime.fromtimestamp(now, nc.TZ).date()
+    mine = np.isin(PACK.trip_route, rids)
+    for back in (-1, 0, 1, 2, 3):  # yesterday's service day runs past midnight; some routes skip weekends
+        day = (today + dt.timedelta(days=back)).strftime("%Y%m%d")
+        ix, o = np.nonzero(mine & PACK.services(day)[PACK.trip_svc])[0], nc.origin(day)
+        for pr in np.unique(PACK.trip_prof[ix]):
+            pa = PACK.prof_pat[pr]
+            for at in np.nonzero(PACK.pat_stop[PACK.pat_end[pa]:PACK.pat_end[pa + 1] - 1] == si)[0]:  # the last stop is no departure
+                off = int(PACK.prof_off[PACK.prof_end[pr] + at])
+                for i in ix[PACK.trip_prof[ix] == pr]:
+                    when = o + int(PACK.trip_start[i]) + off
+                    if when > now and (TRIP_IDS[i], day) not in skip:
+                        out.append({"time": when, "headsign": PACK.meta["heads"][PACK.trip_head[i]]})
+        if len(out) >= n:
+            break
+    return sorted(out, key=lambda x: x["time"])[:n]
+
+
 @app.get("/api/arrivals")
-def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(60, ge=5, le=120)):
+def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(60, ge=5, le=120), route: str | None = Query(None, max_length=60)):
     si = PACK.stop_index.get(stop_id)
     if si is None:
         raise HTTPException(404, "unknown stop")
+    rids = route_ids(route) if route else None
     s = snapshot()
     now, out = time.time(), []
     for t in s["trips"]:
-        if t["status"] == "ended" or t["sched"] is None:
+        if t["status"] == "ended" or t["sched"] is None or (route and t["route"].lower() != route.lower()):
             continue
         at = np.nonzero(t["sched"].stop == si)[0]
         if not len(at):
@@ -383,7 +410,13 @@ def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(
                         "delay_min": mins(t["delay_s"]), "departs": t["sched_start"] if t["waiting"] else None,
                         "report_ts": t["bus"]["ts"] if t["bus"] else None})
     out.sort(key=lambda a: a["ours"] or a["official"])
-    return cached({**meta(s), "server_time": int(now), "stop_id": stop_id, "stop": NAMES[si], "arrivals": out[:25]})
+    extra = {}
+    if route:
+        # trips the feed already covers are either listed above or known not to be coming
+        shown = {a["trip"] for a in out}
+        skip = {(t["trip"], t["start_date"]) for t in s["trips"] if t["trip"] in shown or t["status"] in ("ended", "canceled", "likely_ghost")}
+        extra = {"route": PACK.meta["route_names"][rids[0]], "scheduled": timetable(si, rids, now, skip)}
+    return cached({**meta(s), "server_time": int(now), "stop_id": stop_id, "stop": NAMES[si], **extra, "arrivals": out[:25]})
 
 
 @app.get("/api/predictions")
