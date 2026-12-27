@@ -4,11 +4,15 @@ Reads King County Metro's public GTFS-realtime feeds on demand, classifies every
 official feed is predicting, and predicts each arrival with a calibrated range:
 
   tracked       a bus is reporting GPS on this trip (waiting = still at its first stop)
-  upcoming      not due to start yet (start + 10 min grace not reached)
-  late_start    its assigned bus is still finishing an earlier trip
-  likely_ghost  past start + 10 min, still predicted to riders, no bus reporting on it
-                and its assigned bus is not running anything else
+  upcoming      not due to start yet, or overdue by less than the grace period
+  late_start    its bus is still finishing an earlier trip, or the agency itself expects it 10+ min late
+  no_gps        there is a bus (one is assigned, or it reported earlier today), but its GPS has gone quiet
+  likely_ghost  15+ min overdue, riders are still shown a future arrival, and nothing says a bus exists:
+                none reports, none is assigned, none was seen on it today
+  ended         finished: no predicted stop is left, or its bus is already on its next trip
   canceled      the agency marked it CANCELED
+
+How often a likely ghost really is one is measured by python/ghostbus/alerts_eval.py.
 
 Feeds are cached 20 s per instance and responses carry CDN cache headers, so the agency is
 polled a few times a minute at most, whatever the traffic. If the agency fails, the last good
@@ -18,24 +22,29 @@ once it is too old to trust. /api/query runs GhostQL on archived positions in th
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import os
+import secrets
 import sys
 import tarfile
 import threading
 import time
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the vendored modules next to this file
+import _commute as cw  # noqa: E402
 import _nowcast as nc  # noqa: E402
 from _schedpack import Pack  # noqa: E402
 from _trees import predict  # noqa: E402
@@ -43,10 +52,13 @@ from _trees import predict  # noqa: E402
 VP_URL = os.environ.get("VP_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-prod/vehiclepositions.pb")
 TU_URL = os.environ.get("TU_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-prod/tripupdates.pb")
 FEED_TTL_S = float(os.environ.get("FEED_TTL_S", 20))
-SERVE_WHILE_REFRESHING_S = 45  # answer from the last snapshot up to this old while a new one is fetched
+SERVE_WHILE_REFRESHING_S = 45  # others are answered from the last snapshot up to this old while one request fetches a new one
+SLOW_REFRESH_MS = 5000   # health reports trouble above this
 STALE_FEED_S = 90       # shown as stale
 UNUSABLE_FEED_S = 600   # an outage longer than this returns 503 instead of old data
-GRACE_S = 600           # same rules as the batch ghost-trip analysis in the repo
+GRACE_S = 900           # a trip this overdue without a bus is a likely ghost (chosen on Dec 1-2, see alerts_eval.py)
+AGENCY_LATE_S = 600     # the agency already expects it this late: a late start, not a ghost
+NEARLY_OVER_S = 300     # this close to its scheduled end the agency is about to drop it anyway
 BUSY_ELSEWHERE_S = 600
 MAX_GPS_AGE_S = 300     # do not predict from a bus that has gone quiet
 BANDS = np.array([0, 2, 5, 10, 15, 20, 30.01])
@@ -90,6 +102,9 @@ def inc(name: str, v: float = 1, **labels):
 async def observe(request: Request, call_next):
     t = time.perf_counter()
     code = 500
+    if os.environ.get("VERCEL"):
+        from vercel.headers import set_headers
+        set_headers(request.headers)  # carries this deployment's own short-lived identity to the platform's APIs
     try:
         r = await call_next(request)
         code = r.status_code
@@ -111,6 +126,7 @@ def cached(payload, s_maxage: int = 20) -> JSONResponse:
 
 # ---------------------------------------------------------------- live state
 _lock = threading.Lock()
+_POOL = ThreadPoolExecutor(2)
 _feed: dict = {"at": 0.0}
 _last_report: dict[str, int] = {}
 
@@ -128,9 +144,77 @@ def _fetch(url: str) -> bytes:
             time.sleep(0.3)
 
 
+# Which trips have had a bus today. One snapshot cannot tell a bus that lost its GPS from one that never came.
+_seen: dict[str, dict[str, int]] = {}  # service day -> {trip: last report}
+_shared = {"wrote": 0.0, "ok": False}
+REMEMBER_S = 240
+
+
+def _cache():
+    if not os.environ.get("VERCEL"):
+        return None  # one process: its own memory is enough
+    from vercel.cache import get_cache
+    return get_cache(namespace="ghostbus")
+
+
+def remember(now: int, on: dict) -> None:
+    """Note the trips that have a bus, and swap notes with the other serverless instances every few minutes."""
+    for (trip, day), v in on.items():
+        if day:
+            d = _seen.setdefault(day, {})
+            d[trip] = max(d.get(trip, 0), v["ts"])
+    for day in sorted(_seen)[:-2]:
+        del _seen[day]
+    t = time.time()
+    if t - _shared["wrote"] < REMEMBER_S:
+        return
+    _shared["wrote"] = t
+    try:
+        c = _cache()
+        for day in list(_seen) if c else ():
+            for trip in c.get(f"seen-{day}") or ():
+                _seen[day].setdefault(trip, 0)
+            c.set(f"seen-{day}", sorted(_seen[day]), {"ttl": 36 * 3600, "tags": ["seen"]})
+        _shared["ok"] = bool(c)
+    except Exception as e:  # a missing memory makes the ghost list longer, never the site unavailable
+        inc("ghostbus_shared_memory_errors_total", reason=type(e).__name__)
+
+
+def trip_status(u: dict, s, b_on, now: int, veh: dict, active: dict, start: int | None, end: int | None) -> str:
+    if u["canceled"]:
+        return "canceled"
+    if b_on is not None:
+        return "tracked"
+    ahead = [(q, a) for q, a in u["stops"] if a > now]
+    if start is None or now < start:
+        return "upcoming"
+    if not ahead or any(st > s.start for st in active.get(int(PACK.trip_block[PACK.ix[s.trip_id]]), ())):
+        return "ended"  # nothing left to wait for, or the same bus is already on a later trip
+    asg = veh.get(u["vehicle"]) if u["vehicle"] else None
+    if asg is not None and asg["trip"] and asg["trip"] != u["trip"] and now - asg["ts"] < BUSY_ELSEWHERE_S:
+        return "late_start"
+    if s.trip_id in _seen.get(u["start_date"], ()):
+        return "no_gps"
+    if now < start + 600:
+        return "upcoming"
+    if u["vehicle"]:
+        return "no_gps"
+    q, a = min(ahead)
+    i = int(np.searchsorted(s.seq, q))
+    if i < len(s.seq) and a - (start + s.off[i]) >= AGENCY_LATE_S:
+        return "late_start"
+    if now < start + GRACE_S or now > end - NEARLY_OVER_S:
+        return "upcoming" if now <= end - NEARLY_OVER_S else "ended"
+    return "likely_ghost"
+
+
 def _refresh() -> dict:
     t = time.perf_counter()
-    vt, tt, veh, ups = nc.parse(_fetch(VP_URL), _fetch(TU_URL))
+    vp = _POOL.submit(_fetch, VP_URL)  # both files at once
+    tu = _fetch(TU_URL)
+    raw = vp.result(), tu
+    fetched = time.perf_counter()
+    vt, tt, veh, ups = nc.parse(*raw)
     if not vt or not tt:
         raise ValueError("feed has no timestamp")
     if vt < _feed.get("feed_ts", 0):
@@ -143,6 +227,12 @@ def _refresh() -> dict:
     now = tt  # the clock the model was trained on
     buses = nc.buses_in(PACK, now, veh, ups)
     on = {(v["trip"], v["start_date"]): v for v in veh.values() if v["trip"]}
+    remember(now, on)
+    active: dict[int, list] = {}  # block (the trips one bus runs in a day) -> start times of its trips that have a bus now
+    for v in veh.values():
+        k = PACK.ix.get(v["trip"])
+        if k is not None and now - v["ts"] < BUSY_ELSEWHERE_S:
+            active.setdefault(int(PACK.trip_block[k]), []).append(int(PACK.trip_start[k]))
     trips, unmatched = [], 0
     for u in ups:
         key = (u["trip"], u["start_date"])
@@ -153,20 +243,7 @@ def _refresh() -> dict:
             o = nc.origin(u["start_date"]) + s.start
             start, end = int(o), int(o + s.off[-1])
         bus, b = on.get(key), buses.get(key)
-        asg = veh.get(u["vehicle"]) if u["vehicle"] else None
-        busy = asg is not None and asg["trip"] and asg["trip"] != u["trip"] and now - asg["ts"] < BUSY_ELSEWHERE_S
-        if u["canceled"]:
-            status = "canceled"
-        elif bus is not None:
-            status = "tracked"
-        elif start is None or now < start + GRACE_S:
-            status = "upcoming"
-        elif busy:
-            status = "late_start"
-        elif now <= end + 300:
-            status = "likely_ghost"
-        else:
-            status = "ended"
+        status = trip_status(u, s, bus, now, veh, active, start, end)
         d = nc.current_delay(b) if b is not None else None
         trips.append({"trip": u["trip"], "start_date": u["start_date"], "route_id": u["route"], "route": ROUTE_NAME.get(u["route"], u["route"]),
                       "headsign": s.head if s else "", "status": status, "delay_s": None if d is None else round(d),
@@ -175,6 +252,7 @@ def _refresh() -> dict:
     inc("ghostbus_feed_refresh_total")
     return {"at": time.time(), "feed_ts": min(vt, tt), "now": now, "trips": trips, "vehicles": veh, "ctx": nc.context(list(buses.values())),
             "unmatched": unmatched, "duplicates": dup, "refresh_ms": round((time.perf_counter() - t) * 1000, 1),
+            "fetch_ms": round((fetched - t) * 1000, 1), "process_ms": round((time.perf_counter() - fetched) * 1000, 1),
             "by_trip": {t_["trip"]: t_ for t_ in trips}}
 
 
@@ -190,30 +268,22 @@ def _refresh_or_keep() -> None:
         _feed["at"] = time.time() - FEED_TTL_S + 5  # retry in 5 s
 
 
-def _refresh_in_background() -> None:
-    try:
-        _refresh_or_keep()
-    except HTTPException:
-        pass  # the next request finds the snapshot too old and reports it
-    finally:
-        _lock.release()
-
-
 def snapshot() -> dict:
-    """The current state of the network. One caller refreshes it; nobody else waits for the agency."""
+    """The current state of the network. One request refreshes it; the others are answered from the last one.
+
+    The refresh runs inside the request that needs it, never in a background thread: a serverless instance is frozen
+    as soon as its responses are sent, so a thread left running stops mid-download and finishes minutes later. Riders
+    rarely wait for it, because the CDN answers from its own copy while it asks for a new one."""
     s, age = _feed, time.time() - _feed["at"]
-    if "trips" in s:
-        if age < FEED_TTL_S:
+    if "trips" in s and age < FEED_TTL_S:
+        return s
+    if not _lock.acquire(blocking=False):
+        if "trips" in s and age < SERVE_WHILE_REFRESHING_S:
             return s
-        if age < SERVE_WHILE_REFRESHING_S:
-            if _lock.acquire(blocking=False):
-                threading.Thread(target=_refresh_in_background, daemon=True).start()
-            return s
-    # Nothing recent enough to show. The timeout covers a refresh that was frozen with its serverless instance.
-    if not _lock.acquire(timeout=5 if "trips" in s and time.time() - s["feed_ts"] < UNUSABLE_FEED_S else 25):
-        if "trips" in s:
-            return s
-        raise HTTPException(503, "The agency's live feed is unavailable right now.", headers={"Retry-After": "30"})
+        if not _lock.acquire(timeout=5 if "trips" in s and time.time() - s["feed_ts"] < UNUSABLE_FEED_S else 25):
+            if "trips" in s:
+                return s
+            raise HTTPException(503, "The agency's live feed is unavailable right now.", headers={"Retry-After": "30"})
     try:
         if "trips" not in _feed or time.time() - _feed["at"] >= FEED_TTL_S:
             _refresh_or_keep()
@@ -363,21 +433,28 @@ def route_ids(name: str) -> list[int]:
     return ids
 
 
+def departures(si: int, rids: list[int], day: str) -> list[tuple]:
+    """Every scheduled (time, trip, place of the stop in the trip, headsign) of a route at a stop on one service day."""
+    m, o, out = np.isin(PACK.trip_route, rids) & PACK.services(day)[PACK.trip_svc], nc.origin(day), []
+    ix = np.nonzero(m)[0]
+    for pr in np.unique(PACK.trip_prof[ix]):
+        pa = PACK.prof_pat[pr]
+        for at in np.nonzero(PACK.pat_stop[PACK.pat_end[pa]:PACK.pat_end[pa + 1] - 1] == si)[0]:  # the last stop is no departure
+            off = int(PACK.prof_off[PACK.prof_end[pr] + at])
+            out += [(o + int(PACK.trip_start[k]) + off, TRIP_IDS[k], int(at), PACK.meta["heads"][PACK.trip_head[k]]) for k in ix[PACK.trip_prof[ix] == pr]]
+    return sorted(out)
+
+
+def service_day(now: float, plus: int = 0) -> str:
+    return (dt.datetime.fromtimestamp(now, nc.TZ).date() + dt.timedelta(days=plus)).strftime("%Y%m%d")
+
+
 def timetable(si: int, rids: list[int], now: float, skip: set, n: int = 3) -> list[dict]:
     """The next n scheduled departures of a route from a stop, for when nothing is live yet."""
-    out, today = [], dt.datetime.fromtimestamp(now, nc.TZ).date()
-    mine = np.isin(PACK.trip_route, rids)
+    out = []
     for back in (-1, 0, 1, 2, 3):  # yesterday's service day runs past midnight; some routes skip weekends
-        day = (today + dt.timedelta(days=back)).strftime("%Y%m%d")
-        ix, o = np.nonzero(mine & PACK.services(day)[PACK.trip_svc])[0], nc.origin(day)
-        for pr in np.unique(PACK.trip_prof[ix]):
-            pa = PACK.prof_pat[pr]
-            for at in np.nonzero(PACK.pat_stop[PACK.pat_end[pa]:PACK.pat_end[pa + 1] - 1] == si)[0]:  # the last stop is no departure
-                off = int(PACK.prof_off[PACK.prof_end[pr] + at])
-                for i in ix[PACK.trip_prof[ix] == pr]:
-                    when = o + int(PACK.trip_start[i]) + off
-                    if when > now and (TRIP_IDS[i], day) not in skip:
-                        out.append({"time": when, "headsign": PACK.meta["heads"][PACK.trip_head[i]]})
+        day = service_day(now, back)
+        out += [{"time": when, "headsign": head} for when, trip, _, head in departures(si, rids, day) if when > now and (trip, day) not in skip]
         if len(out) >= n:
             break
     return sorted(out, key=lambda x: x["time"])[:n]
@@ -435,6 +512,157 @@ def predictions(horizon_min: float = Query(10, ge=2, le=29)):
     return cached({**meta(s), "at": s["now"], "model": MODEL["info"], "fields": ["trip", "start_date", "stop_seq", "official", "ours", "early", "late"], "predictions": out})
 
 
+# ---------------------------------------------------------------- Commute Watch
+EMPTY = {"trips": [], "by_trip": {}}  # no live data: only the timetable
+
+
+def commute_state(s: dict, si: int, rids: list[int], hhmm: str, now: float) -> dict:
+    """How one regular bus is doing right now: the route's departure from this stop closest to the nearest hh:mm."""
+    goal = min((nc.origin(service_day(now, k)) + int(hhmm[:2]) * 3600 + int(hhmm[3:]) * 60 for k in (-1, 0, 1)), key=lambda g: abs(g - now))
+    d = [x for k in (-1, 0) for x in departures(si, rids, service_day(goal, k))]  # yesterday's service day runs past midnight
+    if not d or abs(min(d, key=lambda x: abs(x[0] - goal))[0] - goal) > 10 * 60:
+        return {"state": "no_service", "sched": int(goal)}
+    sched, tid, i, head = min(d, key=lambda x: abs(x[0] - goal))
+    t = s["by_trip"].get(tid)
+    eta = predicted(s, t).get(i) if t is not None and t["status"] == "tracked" else None
+    official = by_stop(t).get(i) if t is not None else None
+    out = {"state": cw.judge(t, i, sched, eta, official), "official": official, "trip": tid, "headsign": head, "sched": sched}
+    if t is None and now > sched + 120:
+        out["state"] = "passed"
+    if eta:
+        out |= {"eta": eta[0], "early": eta[1], "late": eta[2]}
+    if out["state"] in ("canceled", "missing", "not_left"):  # what to take instead: only a bus that GPS has confirmed
+        later = []
+        for u in s["trips"]:
+            if u["status"] == "tracked" and u["trip"] != tid and u["sched"] is not None and u["route_id"] in {PACK.meta["routes"][r] for r in rids}:
+                later += [p for k in np.nonzero(u["sched"].stop == si)[0] if (p := predicted(s, u).get(int(k))) and p[0] > max(now, sched - 300)]
+        if later:
+            out["next"] = dict(zip(("eta", "early", "late"), min(later)))
+    return out
+
+
+HHMM = Query(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+@app.get("/api/commute/check")
+def commute_check(stop_id: str = Query(..., max_length=20), route: str = Query(..., max_length=60), at: str = HHMM):
+    si = PACK.stop_index.get(stop_id)
+    if si is None:
+        raise HTTPException(404, "unknown stop")
+    rids, s = route_ids(route), snapshot()
+    return cached({**meta(s), "server_time": int(time.time()), "route": PACK.meta["route_names"][rids[0]], "stop_id": stop_id, "stop": NAMES[si], "at": at,
+                   **commute_state(s, si, rids, at, s["now"])})
+
+
+@app.get("/api/commute/times")
+def commute_times(stop_id: str = Query(..., max_length=20), route: str = Query(..., max_length=60)):
+    """The departures someone can choose from: the route's times at this stop on the next weekday and weekend days."""
+    si = PACK.stop_index.get(stop_id)
+    if si is None:
+        raise HTTPException(404, "unknown stop")
+    rids, now, out = route_ids(route), time.time(), {}
+    local = lambda t: dt.datetime.fromtimestamp(t, nc.TZ)
+    for plus in range(7):
+        day = service_day(now, plus)
+        wd = dt.datetime.strptime(day, "%Y%m%d").weekday()
+        kind = "weekday" if wd < 5 else "saturday" if wd == 5 else "sunday"
+        t = sorted({f"{local(x[0]):%H:%M}" for k in (-1, 0) for x in departures(si, rids, service_day(now, plus + k)) if f"{local(x[0]):%Y%m%d}" == day})
+        if len(t) > len(out.get(kind, [])):  # a holiday inside the week must not hide the normal timetable
+            out[kind] = t
+    return cached({"route": PACK.meta["route_names"][rids[0]], "stop_id": stop_id, "times": out}, s_maxage=3600)
+
+
+# A watched commute is one schedule on the platform: its cron says when to wake up, its payload holds what to check and
+# whom to tell. Nothing else is stored anywhere. worker.py does the checking. The random part of the name is known only
+# to the browser that made it, and is what lets that browser delete it.
+WATCH, MAX_WATCHED, MAX_PER_DEVICE = "commutes", 800, 10
+
+
+class Subscription(BaseModel):
+    endpoint: str
+    p256dh: str
+    auth: str
+    vapid: str
+
+
+class WatchBody(BaseModel):
+    stop_id: str = Field(max_length=20)
+    route: str = Field(max_length=60)
+    at: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    days: list[Literal[0, 1, 2, 3, 4, 5, 6]] = Field(min_length=1, max_length=7)
+    subscription: Subscription
+
+
+def schedules():
+    import vercel.schedules.sync as vs
+    return vs
+
+
+def device(endpoint: str) -> str:
+    return hashlib.sha256(endpoint.encode()).hexdigest()[:16]
+
+
+@app.post("/api/commute/watch")
+def commute_watch(body: WatchBody):
+    si, rids, sub = PACK.stop_index.get(body.stop_id), route_ids(body.route), body.subscription.model_dump()
+    if si is None:
+        raise HTTPException(404, "unknown stop")
+    if not cw.valid_subscription(sub):
+        raise HTTPException(400, "This browser's notification address was not accepted.")
+    if not any(commute_state(EMPTY, si, rids, body.at, time.time() + 86400 * k)["state"] != "no_service" for k in range(7)):
+        raise HTTPException(400, "That bus does not leave this stop at that time.")
+    route, vs = PACK.meta["route_names"][rids[0]], schedules()
+    try:
+        names = [x.name for x in vs.query_schedules(namespace=WATCH, page_size=100)]
+        if len(names) >= MAX_WATCHED:
+            raise HTTPException(503, "Alerts are full right now. Your commute is still saved on this device.")
+        if sum(n.startswith(device(sub["endpoint"])) for n in names) >= MAX_PER_DEVICE:
+            raise HTTPException(400, f"You can watch up to {MAX_PER_DEVICE} commutes on one device.")
+        # the first notification doubles as the test that this browser can be reached
+        clock = dt.datetime.strptime(body.at, "%H:%M").strftime("%I:%M %p").lstrip("0")
+        if cw.push(sub, f"{route} · {NAMES[si]}", f"Watching your {clock} bus. You will hear from us only when something is wrong.", "/", "welcome") != "sent":
+            raise HTTPException(502, "A test notification could not be sent to this browser. Try turning alerts on again.")
+        name = f"{device(sub['endpoint'])}-{secrets.token_urlsafe(18)}"
+        vs.create_schedule(name, topic=WATCH, cron=cw.cron(body.at, body.days), timezone="America/Los_Angeles", namespace=WATCH,
+                           payload={"stop_id": body.stop_id, "route": route, "at": body.at, "sub": sub})
+    except vs.SchedulesError as e:
+        inc("ghostbus_watch_errors_total", reason=type(e).__name__)
+        raise HTTPException(503, "Alerts cannot be saved right now. Try again in a few minutes.")
+    return JSONResponse({"id": name}, headers={"Cache-Control": "no-store"})
+
+
+class WatchId(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{16}-[A-Za-z0-9_-]{24}$")
+
+
+@app.post("/api/commute/unwatch")
+def commute_unwatch(body: WatchId):
+    vs = schedules()
+    try:
+        vs.delete_schedule(body.id, namespace=WATCH)
+    except vs.ScheduleNotFoundError:
+        pass
+    except vs.SchedulesError:
+        raise HTTPException(503, "Alerts could not be turned off right now. Try again in a few minutes.")
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/commute/stats")
+def commute_stats():
+    """How much Commute Watch is used: counts only. How long commutes stay watched is the measure of repeat use."""
+    now, out = time.time(), {"watched": None, "watched_7_days": None, "watched_28_days": None, "devices": None, "alerts": {}}
+    if os.environ.get("VERCEL"):
+        try:
+            l = [(x.name, now - x.created_at.timestamp()) for x in schedules().query_schedules(namespace=WATCH, page_size=100)]
+            out |= {"watched": len(l), "devices": len({n[:16] for n, _ in l}), **{f"watched_{d}_days": sum(a >= d * 86400 for _, a in l) for d in (7, 28)}}
+            for k in range(-6, 1):
+                if n := _cache().get(f"alerts-{service_day(now, k)}"):
+                    out["alerts"][service_day(now, k)] = n
+        except Exception as e:
+            inc("ghostbus_watch_errors_total", reason=type(e).__name__)
+    return cached(out, s_maxage=300)
+
+
 # ---------------------------------------------------------------- health
 @app.get("/api/health")
 def health():
@@ -443,6 +671,7 @@ def health():
         s = snapshot()
         m = meta(s)
         checks["feed"] = {"ok": not m["stale"], "age_s": m["feed_age_s"]}
+        checks["refresh"] = {"ok": s["refresh_ms"] < SLOW_REFRESH_MS, "fetch_ms": s["fetch_ms"], "process_ms": s["process_ms"]}
         un = s["unmatched"] / max(1, len(s["trips"]))
         checks["schedule"] = {"ok": un < 0.02, "unmatched_trips_pct": round(100 * un, 2)}  # rises when the agency publishes a new schedule
     except HTTPException as e:
@@ -457,7 +686,7 @@ def health():
         tot = {k[0]: 0.0 for k in _count}
         for k, v in _count.items():
             tot[k[0]] += v
-    body = {"ok": ok, "checks": checks, "model": MODEL["info"], "refresh_ms": s and s["refresh_ms"],
+    body = {"ok": ok, "checks": checks, "model": MODEL["info"], "memory": {"shared": _shared["ok"], "trips_seen_today": len(_seen.get(service_day(time.time()), ()))}, "refresh_ms": s and s["refresh_ms"],
             "reports_last_poll": s and len(s["vehicles"]), "duplicates_last_poll": s and s["duplicates"],
             "instance": {"id": INSTANCE, "uptime_s": round(time.time() - STARTED), "requests": reqs, "totals": tot},
             "version": os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7] or os.environ.get("VERCEL_DEPLOYMENT_ID", "local")}

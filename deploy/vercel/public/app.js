@@ -22,89 +22,6 @@ const lateText = (t) => { if (t.waiting) return t.departs ? `waiting, leaves ${c
 // What is open: {route, stop, trip, view}. It is always the page's address, so back, reload and sharing work.
 let S = {}, nav = 0, last = null, NET = null, VEH = [], here = null, ready;
 
-// ------------------------------------------------------------ routes and stops, matched on the device
-const loadNet = () => (NET ??= Promise.all([getJSON("/stops.json"), getJSON("/routes.json")]).then(([stops, routes]) => {
-  const at = stops.map(() => []);  // stop -> [route, toward]
-  for (const [r, dirs] of Object.entries(routes)) for (const [head, ix] of dirs) for (const i of ix) at[i].push([r, head]);
-  return { stops, routes, at, byId: new Map(stops.map((s, i) => [s[0], i])), words: stops.map((s) => tokens(s[1])), names: Object.keys(routes).sort(byName) };
-}).catch((e) => { NET = null; throw e; }));
-const byName = (x, y) => x.localeCompare(y, "en", { numeric: true });
-const SAME = { street: "st", avenue: "ave", av: "ave", road: "rd", boulevard: "blvd", drive: "dr", place: "pl", highway: "hwy", parkway: "pkwy", court: "ct", lane: "ln", square: "sq",
-  north: "n", south: "s", east: "e", west: "w", northeast: "ne", northwest: "nw", southeast: "se", southwest: "sw", first: "1st", second: "2nd", third: "3rd", fourth: "4th", fifth: "5th",
-  sixth: "6th", seventh: "7th", eighth: "8th", ninth: "9th", tenth: "10th", saint: "st", mount: "mt", international: "intl", center: "ctr", centre: "ctr", station: "sta", stn: "sta", university: "univ" };
-const tokens = (t) => t.toLowerCase().replace(/['’.]/g, "").split(/[^a-z0-9]+/).filter((w) => w && !["and", "at", "the", "near", "stop"].includes(w)).map((w) => SAME[w] || w);
-function near1(a, b) {  // at most one letter wrong, missing or extra
-  if (Math.abs(a.length - b.length) > 1) return false;
-  let i = 0, x = a.length, y = b.length;
-  while (i < x && i < y && a[i] === b[i]) i++;
-  while (x > i && y > i && a[x - 1] === b[y - 1]) { x--; y--; }
-  return x - i <= 1 && y - i <= 1;
-}
-// How badly the typed words fit a name: 0 is exact, Infinity is no match. Every typed word must match.
-function misfit(q, words) {
-  let cost = 0, prev = -1;
-  for (const t of q) {
-    let best = Infinity, at = -1;
-    words.forEach((w, i) => {
-      const c = w === t ? 0 : /^\d+$/.test(t) && w.replace(/(st|nd|rd|th)$/, "") === t ? .2 : w.startsWith(t) ? 1 : t.length > 4 && /^[a-z]+$/.test(t) && (near1(t, w) || near1(t, w.slice(0, t.length))) ? 3 : Infinity;
-      if (c < best) { best = c; at = i; }
-    });
-    if (best === Infinity) return Infinity;
-    cost += best + (at < prev ? .5 : 0); prev = at;
-  }
-  return cost + words.length * .01;
-}
-const short = (r) => { r = String(r || ""); return /^[A-H] Line$/.test(r) ? r[0] : r.length <= 4 ? r : r.split(/[ -]/).map((w) => w[0]).join(""); };
-const routeKey = (t) => t.toLowerCase().replace(/\b(bus|route|rapidride|rapid ride|metro|line|the)\b/g, " ").replace(/[^a-z0-9]+/g, "").replace(/^([a-h])line$/, "$1");
-const exactRoute = (net, t) => { const k = routeKey(t); return k ? net.names.find((n) => routeKey(n) === k) || null : null; };
-// "7 3rd and pike" typed into one box: the longest beginning that is a route, and the rest
-function splitBoth(net, t) {
-  const w = t.trim().split(/\s+/);
-  for (let n = w.length - 1; n > 0; n--) { const r = exactRoute(net, w.slice(0, n).join(" ")); if (r && !(n === 1 && /^line?$/i.test(w[1]))) return [r, w.slice(n).join(" ").replace(/^(at|on|from|@)\s*/i, "")]; }
-  return null;
-}
-const metres = (s) => Math.round(111132 * Math.hypot(s[2] - here[0], (s[3] - here[1]) * Math.cos(here[0] * Math.PI / 180)));
-const away = (m) => (m < 305 ? `${Math.round(m * 3.281 / 50) * 50 || 50} ft` : `${(m / 1609.3).toFixed(1)} mi`);
-
-const busOption = (net, r) => [{ kind: "bus", route: r, html: `<b class="rt">${esc(r)}</b> <small>${net.routes[r].map((d) => esc(d[0])).join(" ↔ ")}</small>` }];
-const NEAR_M = 5000, listed = (a, n) => `${a.slice(0, n).join(", ")}${a.length > n ? ` +${a.length - n}` : ""}`;
-const routesAt = (net, i) => [...new Set(net.at[i].map((x) => x[0]))].sort(byName);
-const servedBy = (net, i) => esc(`${listed(routesAt(net, i), 6)}${net.at[i][0] ? ` toward ${net.at[i][0][1]}` : ""}`);
-function stopOption(net, i, route, extra) {
-  const s = net.stops[i], sub = [`#${esc(s[0])}`, here && away(metres(s)), extra].filter(Boolean).join(" · ");
-  return { to: { stop: s[0], ...(route ? { route } : {}) }, html: `<i class="pin"></i><span>${route ? `<b class="rt">${esc(route)}</b> ` : ""}${esc(s[1])}<small>${sub}</small></span>` };
-}
-function busOptions(net, t) {
-  const k = routeKey(t), q = tokens(t), raw = t.trim().toLowerCase(), exact = exactRoute(net, t);
-  const l = exact && /[a-z]/i.test(k) ? [{ r: exact, c: 0 }]  // a lettered line: nothing longer to type
-    : net.names.map((r) => { const x = routeKey(r), to = net.routes[r].map((d) => d[0]).join(" "); return { r, c: x === k ? 0 : (k && x.startsWith(k)) || r.toLowerCase().startsWith(raw) ? 1 : q.length && /[a-z]{3}/i.test(t) && misfit(q, tokens(`${r} ${to}`)) < 9 ? 2 : 9 }; });
-  return l.filter((o) => o.c < 9).sort((a, b) => a.c - b.c).slice(0, 5).map(({ r }) => ({ to: { route: r }, html: `<b class="tag">${esc(short(r))}</b><span>${esc(/^\d/.test(r) ? `Route ${r}` : r)}<small>${net.routes[r].map((d) => esc(d[0])).join(" ↔ ")}</small></span>` }));
-}
-function stopOptions(net, t, bus) {
-  const q = tokens(t), id = t.replace(/^#/, "").trim(), far = (i) => (here ? metres(net.stops[i]) : 0);
-  const order = (ix) => ix.map((i) => [i, net.stops[i][0] === id ? -1 : q.length ? misfit(q, net.words[i]) : Infinity]).filter((x) => x[1] < Infinity).sort((a, b) => a[1] - b[1] || far(a[0]) - far(b[0])).map((x) => x[0]);
-  const all = (n) => order(net.stops.map((_, i) => i)).slice(0, n).map((i) => stopOption(net, i, null, servedBy(net, i)));
-  if (!bus) return all(10);
-  const out = [], dirs = net.routes[bus], hits = dirs.map(([, ix]) => order(ix).slice(0, 5)), found = hits.find((h) => h.length)?.[0];
-  dirs.forEach(([head, ix], d) => {
-    let hit = hits[d], extra;
-    if (!hit.length && found != null) {  // the other way often stops a block over, under another name
-      const [, , la, lo] = net.stops[found], gap = (i) => 111132 * Math.hypot(net.stops[i][2] - la, (net.stops[i][3] - lo) * .674), n = ix.reduce((a, b) => (gap(b) < gap(a) ? b : a));
-      if (gap(n) < 400) { hit = [n]; extra = "closest stop this way"; }
-    }
-    if (hit.length) out.push({ head: `Toward ${head}` }, ...hit.map((i) => stopOption(net, i, bus, extra)));
-  });
-  if (!out.length) { const l = all(6); if (l.length) out.push({ head: `The ${bus} does not stop there. These buses do:` }, ...l); }
-  return out;
-}
-function options(net, t) {
-  if (S.route) return stopOptions(net, t, S.route);
-  const both = splitBoth(net, t), buses = busOptions(net, t), stops = stopOptions(net, t), out = both ? stopOptions(net, both[1], both[0]) : [];
-  if (buses.length) out.push({ head: "Buses" }, ...buses);
-  if (stops.length && (!both || !out.length)) out.push({ head: "Stops" }, ...stops);
-  return out;
-}
-
 // ------------------------------------------------------------ search box
 let opts = [], active = -1, typed = 0;
 function show(list) {
@@ -157,13 +74,13 @@ async function title() {  // the search box always says what is open
   $("chips").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
   if (S.stop) { const net = await loadNet().catch(() => null), s = net?.stops[net.byId.get(S.stop)]; if (s && n === nav && document.activeElement !== $("q")) $("q").value = s[1]; }
 }
-const VIEWS = { near: nearView, ghosts: ghostsView, late: lateView, accuracy: accuracyView, database: databaseView };
+const VIEWS = { commute: commuteView, near: nearView, ghosts: ghostsView, late: lateView, accuracy: accuracyView, database: databaseView };
 function open() {
   const u = new URLSearchParams(location.search), inPanel = $("scroll").contains(document.activeElement), was = S;
   S = Object.fromEntries(KEYS.filter((k) => u.get(k)).map((k) => [k, u.get(k)])); nav++; typed++; last = null; selBus = null; drawArrivals.was = "";
   if (document.activeElement === $("q")) $("q").blur();  // closes the phone keyboard over the answer
-  show([]); title(); $("scroll").scrollTop = 0;
-  const v = S.trip ? tripView : S.stop ? stopView : S.route ? routeView : VIEWS[S.view] || homeView;
+  show([]); title(); $("scroll").scrollTop = 0; $("view").onclick = null;
+  const v = S.trip ? tripView : S.view === "commute" ? commuteView : S.view === "accuracy" ? accuracyView : S.stop ? stopView : S.route ? routeView : VIEWS[S.view] || homeView;
   sheet.to(S.view === "database" || S.view === "accuracy" ? "full" : "half");
   if (!S.trip && !S.route) setPath(empty);
   if (!S.stop) { marker?.remove(); marker = null; }
@@ -177,14 +94,14 @@ const loading = '<p class="empty">Checking the buses…</p>', failed = (e) => pu
 const favRow = (s) => link({ stop: s[0], ...(s[2] ? { route: s[2] } : {}) }, `${s[2] ? `<b class="tag">${esc(short(s[2]))}</b>` : '<i class="pin"></i>'}<span>${esc(s[1])}<small>#${esc(s[0])}</small></span><span class="eta" data-eta="${esc(s[0])}|${esc(s[2])}"></span>`);
 function homeView() {
   const fav = saved.get(), rec = recent.get().filter((r) => !fav.some((f) => same(f, r[0], r[2]))).slice(0, 4);
-  put(`${fav.length || rec.length ? "" : `<h1>Is your bus <em>actually</em> coming?</h1><p class="lead">Search for your bus and stop. Ghost Bus checks it against live GPS, so you know when it will really arrive.</p>
+  put(`${commuteList()}${fav.length || rec.length || commutes.get().length ? "" : `<h1>Is your bus <em>actually</em> coming?</h1><p class="lead">Search for your bus and stop. Ghost Bus checks it against live GPS, so you know when it will really arrive.</p>
     <div class="tries"><span>Try</span>${link({ route: "7", stop: "575" }, "7 at 3rd &amp; Pike", "btn")}${link({ route: "E Line" }, "E Line", "btn")}${link({ view: "near" }, "Stops near me", "btn")}</div>`}
-    ${fav.length ? `<h2>Saved</h2>${fav.map(favRow).join("")}` : ""}${rec.length ? `<h2>Recent</h2>${rec.map(favRow).join("")}` : ""}
+    ${fav.length ? `<h2>Saved</h2>${fav.map(favRow).join("")}` : ""}${rec.length ? `<h2>Recent</h2>${rec.map(favRow).join("")}` : ""}${commutes.get().length ? "" : `<h2>Take the same bus every week?</h2>${link({ view: "commute" }, `<svg class="ic bell" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></svg><span>Watch my commute<small>Get an alert when it is missing, late or early</small></span>`)}`}
     <h2>Right now</h2><div class="stats"></div>
     <p class="keyrow"><span><i style="background:var(--ok)"></i>on time</span><span><i style="background:var(--warn)"></i>5–10 min late</span><span><i style="background:var(--accent)"></i>10+ min late</span><span><i style="background:var(--faint)"></i>waiting</span></p>
     <p class="fine">Tap any bus or stop on the map. Times are estimates: the range holds about 8 times in 10.</p>
     <p class="fine"><a href="/health">System health</a> · <a href="https://github.com/TheRealDeal53/ghost-bus">Source code</a><br>Independent project by Pravanram Vijayabarath, not affiliated with King County Metro. Live data: King County Metro. A bus with a broken GPS unit looks the same as a ghost.</p>`);
-  drawStats(); etas();
+  drawStats(); etas(); commuteStates();
 }
 let SUM = null;
 function drawStats() {
@@ -210,7 +127,7 @@ async function stopView() {
   pin(s); if (!route) look([[s[3], s[2]]], 15.5);
 }
 async function loadArrivals(first) {
-  if (!S.stop || document.hidden) return; const n = nav;
+  if (!S.stop || S.view || document.hidden) return; const n = nav;
   try {
     const [d, net] = await Promise.all([arrivalsFor(S.stop, S.route), loadNet()]); if (n !== nav) return;
     last = { ...d, routes: routesAt(net, net.byId.get(d.stop_id)), at: net.stops[net.byId.get(d.stop_id)] }; drawArrivals();
@@ -232,7 +149,7 @@ function answer(d, list) {  // the one thing a rider wants to know, for one bus 
   const t = a.ours ?? a.official, live = a.status === "tracked" && a.ours;
   return `<div class="answer ${live ? "live" : ""}"><p class="big">${mins(t) ? `${mins(t)} <span>min</span>` : "Now"}</p><p class="to">${esc(d.route)} to ${esc(towards(a.headsign))}, about ${clock(t)}</p>${
     live ? `<p>It is on GPS${lateText(a) ? `, ${lateText(a)}` : ""}. It will likely take ${range(a.early, a.late)}.${mins(a.early) > 1 ? ` Be at the stop by <b>${clock(a.early)}</b> to be safe.` : " Be at the stop now."}</p>`
-         : `<p>${a.status === "tracked" ? "It is on the road, but this is the agency's time." : a.status === "late_start" ? "Its bus is still finishing an earlier trip, so it may leave late." : "It has not left yet, so this is the agency's time. We check again when it starts."}</p>`}${warn}</div>`;
+         : `<p>${a.status === "tracked" ? "It is on the road, but this is the agency's time." : a.status === "late_start" ? "Its bus is running late or still on an earlier trip, so this is the agency's time." : a.status === "no_gps" ? "Its GPS has gone quiet, so this is the agency's time. The bus may still be coming." : "It has not left yet, so this is the agency's time. We check again when it starts."}</p>`}${warn}</div>`;
 }
 function arrivalRow(a, one) {
   let eta, sub, badge;
@@ -240,17 +157,17 @@ function arrivalRow(a, one) {
   else if (a.status === "likely_ghost" || a.status === "canceled") { eta = `<div class="eta gone">${mins(a.official)} min</div>`; sub = "official time"; }
   else { eta = `<div class="eta un">${inMin(a.official)}</div>`; sub = "official time"; }
   if (a.status === "tracked") { const quiet = now() - a.report_ts > 300; badge = quiet ? `<span class="badge b-late">GPS quiet for ${Math.round((now() - a.report_ts) / 60)} min</span>` : `<span class="badge b-ok">bus on GPS</span> <small>${lateText(a)} · seen ${ago(a.report_ts)}</small>`; }
-  else badge = { likely_ghost: '<span class="badge b-ghost">likely ghost</span> <small>no bus on this trip</small>', canceled: '<span class="badge b-bad">canceled</span>', late_start: '<span class="badge b-late">starting late</span> <small>its bus is on an earlier trip</small>' }[a.status] || '<span class="badge">not started yet</span>';
+  else badge = { likely_ghost: '<span class="badge b-ghost">likely ghost</span> <small>no bus on this trip</small>', canceled: '<span class="badge b-bad">canceled</span>', late_start: '<span class="badge b-late">starting late</span> <small>the agency expects a late start</small>', no_gps: '<span class="badge b-late">GPS is quiet</span> <small>the bus may still be coming</small>' }[a.status] || '<span class="badge">not started yet</span>';
   return `<button type="button" class="arr" data-go="${esc(JSON.stringify({ trip: a.trip }))}"><div>${one ? "" : `<span class="rt">${esc(a.route)}</span> `}<span class="hs">${esc(towards(a.headsign))}</span></div>${eta}<div>${badge}</div><small class="rng">${sub}</small></button>`;
 }
 function drawArrivals() {
-  const d = last; if (!d || !S.stop || !d.at) return;
+  const d = last; if (!d || !S.stop || S.view || !d.at) return;
   const isSaved = saved.get().some((s) => same(s, d.stop_id, d.route)), list = d.arrivals.filter((a) => (a.ours ?? a.official) > now() - 45);
   const first = d.route ? list.find(real) : null, rest = d.route ? list.filter((a) => a !== first && real(a)) : list, later = (d.scheduled || []).filter((x) => x.time > now()).slice(list.some(real) ? 0 : 1);
   const html = `<h1 class="name">${esc(d.stop)}</h1><p class="fine">Stop #${esc(d.stop_id)}${here ? ` · ${away(metres(d.at))} away` : ""}</p>
     ${d.stale ? `<p class="err">The agency's feed is ${Math.round((now() - d.feed_time) / 60)} min old, so times may be off.</p>` : ""}${d.route ? answer(d, list) : ""}
     ${d.routes.length > 1 ? `<div class="picks" role="group" aria-label="Buses at this stop">${link({ stop: d.stop_id }, "All", `pick${d.route ? "" : " on"}`)}${d.routes.map((r) => link({ stop: d.stop_id, route: r }, esc(short(r)), `pick${r === d.route ? " on" : ""}`)).join("")}</div>` : ""}
-    <div class="acts"><button class="btn" id="save" type="button" aria-pressed="${isSaved}">${isSaved ? "★ Saved" : "☆ Save"}</button><button class="btn" id="share" type="button">Share</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;travelmode=walking&amp;destination=${d.at[2]},${d.at[3]}">Walk there</a></div>${
+    <div class="acts">${d.route ? link({ route: d.route, stop: d.stop_id, view: "commute" }, commutes.get().some((c) => c.route === d.route && c.stop === d.stop_id) ? "Watching" : "Watch this bus", "btn primary") : ""}<button class="btn" id="save" type="button" aria-pressed="${isSaved}">${isSaved ? "★ Saved" : "☆ Save"}</button><button class="btn" id="share" type="button">Share</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;travelmode=walking&amp;destination=${d.at[2]},${d.at[3]}">Walk there</a></div>${
     rest.length ? `${d.route ? "<h2>After that</h2>" : ""}${rest.slice(0, d.route ? 4 : 15).map((a) => arrivalRow(a, d.route)).join("")}` : d.route ? "" : '<p class="empty">No buses in the next hour.</p>'}${
     d.route && later.length && rest.length < 2 ? `<p class="fine">Later on the timetable: ${later.map((x) => day(x.time) + clock(x.time)).join(", ")}</p>` : ""}`;
   if (html === drawArrivals.was) return;  // unchanged: keep focus and selection
@@ -258,7 +175,10 @@ function drawArrivals() {
   const p = $("view").querySelector(".picks"), on = p?.querySelector(".on"); if (p) p.scrollLeft = x ?? Math.max(0, on.offsetLeft - 120);
   if (had === "save" || had === "share") $(had)?.focus();
   $("save").onclick = () => { const l = saved.get(); saved.set(isSaved ? l.filter((s) => !same(s, d.stop_id, d.route)) : [[d.stop_id, d.stop, d.route || ""], ...l].slice(0, 8)); drawArrivals(); };
-  $("share").onclick = async () => { try { if (navigator.share) await navigator.share({ title: document.title, url: location.href }); else { await navigator.clipboard.writeText(location.href); $("share").textContent = "Link copied"; } } catch { /* cancelled */ } };
+  $("share").onclick = share;
+}
+async function share() {
+  try { if (navigator.share) await navigator.share({ title: document.title, url: location.href }); else { await navigator.clipboard.writeText(location.href); $("share").textContent = "Link copied"; } } catch { /* cancelled */ }
 }
 
 // ------------------------------------------------------------ one route
@@ -272,7 +192,7 @@ async function routeView() {
 }
 function drawRoute(net) {
   const dirs = net.routes[S.route], [, ix] = dirs[dir], live = VEH.filter((v) => v[3] === S.route).length, near = here && ix.reduce((a, b) => (metres(net.stops[b]) < metres(net.stops[a]) ? b : a)), item = (i) => link({ route: S.route, stop: net.stops[i][0] }, `<i class="pin"></i><span>${esc(net.stops[i][1])}${i === near ? `<small>${away(metres(net.stops[i]))} from you</small>` : ""}</span>`);
-  put(`<h1 class="name"><b class="tag big">${esc(short(S.route))}</b>${esc(/^\d/.test(S.route) ? `Route ${S.route}` : S.route)}</h1><p class="fine">${live ? `${live} ${live === 1 ? "bus" : "buses"} on GPS now.` : "No bus on GPS right now."} Pick your stop to see when the next one comes.</p>
+  put(`<h1 class="name"><b class="tag big">${esc(short(S.route))}</b>${esc(/^\d/.test(S.route) ? `Route ${S.route}` : S.route)}</h1><p class="fine">${live ? `${live} ${live === 1 ? "bus" : "buses"} on GPS now.` : "No bus on GPS right now."} Pick your stop to see when the next one comes. ${link({ view: "accuracy", route: S.route }, "How accurate is it?", "inline")}</p>
     <div class="seg" role="group" aria-label="Direction">${dirs.map((d, i) => `<button type="button" data-dir="${i}" aria-pressed="${i === dir}">To ${esc(d[0])}</button>`).join("")}</div>
     ${here && metres(net.stops[near]) < NEAR_M ? `<h2>Closest to you</h2>${item(near)}<h2>All stops</h2>` : ""}<div class="line">${ix.map(item).join("")}</div>`);
   $("view").querySelectorAll("[data-dir]").forEach((b) => (b.onclick = () => { dir = +b.dataset.dir; drawRoute(net); $("view").querySelector(`[data-dir="${dir}"]`).focus(); drawRouteStops(true); }));
@@ -289,7 +209,7 @@ async function loadTrip(first) {
   if (n !== nav) return;
   if (first) { await ready; if (n !== nav) return; }
   const v = VEH.find((x) => x[8] === S.trip); selBus = v?.[0] || null; drawVeh(); if (first) { setPath(lines([t.path])); if (v) look([[v[2], v[1]]], 14.5); }
-  const state = { likely_ghost: '<span class="badge b-ghost">likely ghost</span> No bus is reporting from this trip.', canceled: '<span class="badge b-bad">canceled</span>' }[t.status] || (t.report_ts ? `<span class="badge b-ok">bus on GPS</span> ${lateText(t)} · seen ${ago(t.report_ts)}` : "Not on GPS yet.");
+  const state = { likely_ghost: '<span class="badge b-ghost">likely ghost</span> No bus is reporting from this trip.', canceled: '<span class="badge b-bad">canceled</span>', no_gps: '<span class="badge b-late">GPS is quiet</span> The bus may still be coming.' }[t.status] || (t.report_ts ? `<span class="badge b-ok">bus on GPS</span> ${lateText(t)} · seen ${ago(t.report_ts)}` : "Not on GPS yet.");
   put(`<h1 class="name"><b class="tag big">${esc(short(t.route))}</b>${esc(towards(t.headsign))}</h1><p class="fine">${state}${v ? ` · bus ${esc(v[0])}` : ""}</p>
     <div class="acts">${link({ route: t.route }, `All stops of the ${esc(t.route)}`, "btn")}</div>${t.stops.length ? `<h2>Next stops</h2><div class="line">${t.stops.map((s) => link({ route: t.route, stop: s.stop_id }, `<i class="pin"></i><span>${esc(s.name)}<small>official ${inMin(s.official)}</small></span><span class="eta">${inMin(s.ours ?? s.official)}</span>`)).join("")}</div>` : '<p class="empty">No more stops on this trip.</p>'}`);
 }
@@ -321,12 +241,37 @@ async function feedList(url, name, sub, none, rows) {
   try { const d = await getJSON(url); if (n !== nav) return; const l = rows(d); put(`<h1 class="name">${name}</h1><p class="fine">${sub}</p>${l.join("") || `<p class="empty">${none}</p>`}`); } catch (e) { if (n === nav) failed(e); }
 }
 const tripRow = (x, right) => link({ trip: x.trip }, `<b class="tag">${esc(short(x.route))}</b><span>${esc(towards(x.headsign))}${right[1] ? `<small>${right[1]}</small>` : ""}</span><span class="eta">${right[0]}</span>`);
-function ghostsView() { return feedList("/api/ghosts", "Likely ghosts", "Apps still show these trips 10+ minutes after they should have left, but no bus is reporting from them.", "None right now.", (d) => d.ghosts.map((x) => tripRow(x, [clock(x.sched_start), `should have left ${x.minutes_overdue} min ago`]))); }
+function ghostsView() { return feedList("/api/ghosts", "Likely ghosts", `Apps still show these trips 15+ minutes after they should have left, and nothing says a bus exists: none is reporting, assigned, or seen on them today. ${link({ view: "accuracy" }, "How often is this right?", "inline")}`, "None right now.", (d) => d.ghosts.map((x) => tripRow(x, [clock(x.sched_start), `should have left ${x.minutes_overdue} min ago`]))); }
 function lateView() { return feedList("/api/late?min_minutes=10", "Running latest", "Buses on the road, by how late they are now.", "No bus is 10+ minutes late.", (d) => d.late.map((x) => tripRow(x, [`${x.delay_min} min`, `bus ${esc(x.vehicle)}`]))); }
 
 // ------------------------------------------------------------ accuracy and database
+const LIVE_ROUTES = "https://raw.githubusercontent.com/TheRealDeal53/ghost-bus/metrics/routes.json";
+let RES = null, LIVE = null, sortBy = "trips";
+const results = async () => (RES ??= await getJSON("/results.json"));
+const live = async () => (LIVE ??= await fetch(LIVE_ROUTES).then((r) => (r.ok ? r.json() : { routes: {} })).catch(() => ({ routes: {} })));
+const liveRow = (l) => (l && l.n >= 20 ? { n: l.n, ours: l.ours_s / l.n / 60, official: l.official_s / l.n / 60 } : null);
+const testDay = (d) => new Date(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T12:00`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 function accuracyView() {
-  put(`<h1 class="name">How accurate is it?</h1><p class="fine">Every number reproduces from a script in the <a href="https://github.com/TheRealDeal53/ghost-bus">repository</a>. Live accuracy, speed and failure tests are on <a href="/health">System health</a>.</p><div class="findings" id="findings">${loading}</div>`); findings();
+  if (S.route) return routeReport();
+  put(`<h1 class="name">How accurate is it?</h1><p class="fine">Every number reproduces from a script in the <a href="https://github.com/TheRealDeal53/ghost-bus">repository</a>. Live accuracy, speed and failure tests are on <a href="/health">System health</a>.</p><div class="findings" id="findings">${loading}</div><div id="byroute"></div>`); findings(); routeTable();
+}
+async function routeTable() {
+  const n = nav; let r; try { r = (await results()).routes; } catch { return; } if (n !== nav || !$("byroute")) return;
+  const by = { trips: (a, b) => b.trips - a.trips, off: (a, b) => b.ours - a.ours, better: (a, b) => b.better_pct - a.better_pct }[sortBy];
+  $("byroute").innerHTML = `<h2>Every route</h2><p class="fine">Average error in minutes, about 10 minutes ahead, on ${testDay(r.test_day)}, a day the model never saw. Ghost Bus was measurably better on ${r.better} of ${r.routes_listed} routes and measurably worse on ${r.worse || "none"}. ${r.routes_with_too_few_trips} routes had under ${r.min_trips} buses to score.</p>
+    <div class="seg" role="group" aria-label="Sort routes">${[["trips", "Busiest"], ["off", "Least accurate"], ["better", "Most improved"]].map(([k, l]) => `<button type="button" data-sort="${k}" aria-pressed="${k === sortBy}">${l}</button>`).join("")}</div>
+    <div class="rhead"><span>Route</span><span>Official</span><span>Ghost Bus</span></div>${[...r.routes].sort(by).map((x) => link({ view: "accuracy", route: x.route }, `<b class="tag">${esc(short(x.route))}</b><span><small>${x.trips} buses</small></span><span class="num">${x.official.toFixed(2)}</span><span class="num"><b>${x.ours.toFixed(2)}</b></span>`)).join("")}`;
+  $("byroute").querySelectorAll("[data-sort]").forEach((b) => (b.onclick = () => { sortBy = b.dataset.sort; routeTable().then(() => $("byroute").querySelector(`[data-sort="${sortBy}"]`)?.focus({ preventScroll: true })); }));
+}
+async function routeReport() {  // one route's accuracy, with an address of its own to share
+  const n = nav; put(loading); loadPath(true); let r, l; try { [r, l] = await Promise.all([results(), live()]); } catch (e) { if (n === nav) failed(e); return; }
+  if (n !== nav) return; const x = r.routes.routes.find((v) => v.route.toLowerCase() === S.route.toLowerCase()), v = liveRow(l.routes[x?.route ?? S.route]), sure = x && (x.ci[0] > 0 || x.ci[1] < 0), box = (a, b) => `<div class="finding"><div class="n">${a}</div><p>${b}</p></div>`;
+  put(`<h1 class="name"><b class="tag big">${esc(short(S.route))}</b>How accurate are its times?</h1><p class="fine">About 10 minutes before the bus comes.</p><div class="findings">${x ? box(`${x.ours.toFixed(2)} min`, `average error of Ghost Bus. The official feed was off by ${x.official.toFixed(2)} min on the same ${x.trips} buses, ${testDay(r.routes.test_day)}.`)
+    + box(`${x.better_pct > 0 ? "−" : "+"}${Math.abs(x.better_pct)}%`, `error against the official feed. 95% interval: ${x.ci[0]} to ${x.ci[1]}% less error. ${sure ? "" : "It includes zero, so no difference is proven on this route."}`)
+    + box(`${x.in_range_pct}%`, "of its buses came inside the predicted range. The target is 80%.") + box(`${x.typical_delay > 0 ? "+" : ""}${x.typical_delay} min`, `typical lateness on this route. ${x.late5_pct}% of arrivals were 5+ min late.`)
+    : `<p class="empty">Fewer than ${r.routes.min_trips} buses of this route could be scored on the test day, too few to publish a number.</p>`}${v ? box(`${v.ours.toFixed(2)} min`, `live, since monitoring began: average error over ${fmt(v.n)} predictions. Official: ${v.official.toFixed(2)} min.`) : ""}</div>
+    <div class="acts">${link({ route: S.route }, "Stops and times", "btn primary")}${link({ view: "accuracy" }, "All routes", "btn")}<button class="btn" id="share" type="button">Share</button></div>`);
+  $("share").onclick = share;
 }
 function databaseView() {
   put(`<h1 class="name">Query the archive</h1><p class="fine">Positions live in <b>GhostDB</b>, a columnar time-series database written from scratch in C++20. It runs inside this site's serverless function over <span id="arch">archived real positions</span>.</p>
@@ -353,11 +298,13 @@ async function runQuery() {
 }
 async function findings() {
   try {
-    const r = await getJSON("/results.json"), b = r.benchmark, f = r.forecast.at_10_min, g = r.ghost_study, v = r.forecast.rider_view;
+    const r = await results(), b = r.benchmark, f = r.forecast.at_10_min, g = r.ghost_study, v = r.forecast.rider_view, c = r.ghost_check, a = r.alerts, h = c.by_day["20261214"]; if (!$("findings")) return;
     $("findings").innerHTML = [
       [`−${f.improvement_pct}%`, `arrival error vs the official feed 10 min out (${f.official_mae_min} → ${f.ours_mae_min} min) on ${fmt(f.trips)} trips of a day the model never saw. 95% interval: ${f.improvement_ci.join("–")}%.`],
       [`${r.forecast.range_coverage_pct}%`, "of buses arrived inside the predicted range on that day. The target is 80%."],
       [`${v.official.bus_came_2min_before_eta_pct} → ${v.ours.bus_came_2min_before_eta_pct}%`, "chance that the bus comes 2+ min before the time shown, the error that makes you miss it."],
+      [`${h.right} of ${h.of}`, `trips called likely ghosts never had a bus on GPS, on a day not used to choose the rule (95% interval: ${h.ci.join("–")}%; ${c.no_bus_ever_reported.right} of ${c.no_bus_ever_reported.of} over all three days). The rule prefers being right to catching them all: it flagged ${c.of_those_flagged.right} of the ${c.of_those_flagged.of} trips that had no bus. A bus with a dead GPS unit looks the same as a ghost.`],
+      [`${a.right.pct}%`, `of commute alerts were right, replaying ${fmt(a.outcome_known)} commutes on a day the model never saw (${fmt(a.sent)} alerts). They caught ${a.caught["5+ min late"].pct}% of buses 5+ min late, and stayed quiet for ${a.quiet_when_fine.pct}% of buses that were fine.`],
       [`${b.geomean_p95_speedup}×`, `faster than indexed PostgreSQL at p95: geometric mean of ${b.queries.length} queries over ${b.rows / 1e6}M positions, identical results.${b.geomean_ci ? ` 95% interval: ${b.geomean_ci.join("–")}×.` : ""}${b.geomean_p95_without_block_sums ? ` It is ${b.geomean_p95_without_block_sums}× without the one query answered from stored totals, and ${b.geomean_p95_vs_duckdb}× against DuckDB.` : ""}`],
       [`${b.postgres_gb} → ${b.ghostdb_gb} GB`, `for the same ${b.rows / 1e6}M positions in PostgreSQL with its indexes and in GhostDB.`],
       [`${g.ghosts} ghosts`, `in the batch study: ${g.rate_pct}% of ${fmt(g.observable_trips)} trips watched from start to finish.`],
@@ -476,7 +423,7 @@ async function refresh() {
   const age = SUM ? now() - SUM.feed_time : Infinity; document.body.classList.toggle("old", age > 180); $("chips").dataset.feed = SUM ? `Live feed is ${Math.round(age / 60)} min old` : "Live feed unavailable";
   if (v.status === "fulfilled") { VEH = v.value.vehicles; drawVeh(); }
 }
-async function tick() { await refresh(); if (S.stop) loadArrivals(); else if (S.trip) loadTrip(); else if (S.view === "ghosts") ghostsView(); else if (S.view === "late") lateView(); else if (!Object.keys(S).length) etas(); }
+async function tick() { await refresh(); if (S.stop && !S.view) loadArrivals(); else if (S.trip) loadTrip(); else if (S.view === "ghosts") ghostsView(); else if (S.view === "late") lateView(); else if (S.view === "commute") commuteStates(); else if (!Object.keys(S).length) { etas(); commuteStates(); } }
 
 initMap(); sheet.measure(); ready = refresh(); open();
 setInterval(tick, 20000); setInterval(drawArrivals, 5000);

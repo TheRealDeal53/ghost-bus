@@ -39,20 +39,24 @@ async function live() {
     const t = performance.now(), r = await fetch("/api/health"), d = await r.json(), ms = performance.now() - t, c = d.checks;
     $("state").innerHTML = `<span class="dot ${d.ok ? "live" : "stale"}"></span><span>${d.ok ? "All systems working" : "Degraded: " + esc(Object.keys(c).filter((k) => !c[k].ok).join(", "))}</span>`;
     const n = d.instance.totals, rep = n.ghostbus_position_reports_total;
-    $("now").innerHTML = [[c.feed.age_s == null ? "–" : `${c.feed.age_s} s`, "age of the agency's feed"], [d.refresh_ms == null ? "–" : `${fmt(d.refresh_ms)} ms`, "to fetch and process both feeds"],
+    $("now").innerHTML = [[c.feed.age_s == null ? "–" : `${c.feed.age_s} s`, "age of the agency's feed"], [d.refresh_ms == null ? "–" : `${fmt(d.refresh_ms)} ms`, `to refresh: ${c.refresh ? `${fmt(c.refresh.fetch_ms)} ms waiting for the agency, ${fmt(c.refresh.process_ms)} ms of work` : "both feeds"}`],
       [`${fmt(ms)} ms`, "this check, from your browser"], [c.schedule ? `${fmt(c.schedule.unmatched_trips_pct, 1)}%` : "–", "trips missing from the schedule"]].map(([a, b]) => `<div class="stat"><div class="n">${a}</div><div class="l">${b}</div></div>`).join("");
     $("inst").innerHTML = table(["", "Value"], [["Instance", `${esc(d.instance.id)}, up ${fmt(d.instance.uptime_s / 60, 1)} min`], ["Version", esc(d.version)], ["Model", `exported ${esc(d.model.exported)}, ${d.model.trees} trees, ${d.model.features} features`],
-      ["Requests handled", fmt(Object.values(d.instance.requests).reduce((a, b) => a + b, 0))], ["Feed refreshes", fmt(n.ghostbus_feed_refresh_total ?? 0)], ["Feed fetch errors", fmt(n.ghostbus_feed_fetch_errors_total ?? 0)],
+      ["Trips seen with a bus today", `${fmt(d.memory.trips_seen_today)}${d.memory.shared ? ", shared between instances" : ""}`], ["Requests handled", fmt(Object.values(d.instance.requests).reduce((a, b) => a + b, 0))], ["Feed refreshes", fmt(n.ghostbus_feed_refresh_total ?? 0)], ["Feed fetch errors", fmt(n.ghostbus_feed_fetch_errors_total ?? 0)],
       ["Times the last good data was used instead", fmt(n.ghostbus_feed_fallback_total ?? 0)], ["Repeated GPS reports", rep ? `${fmt(100 * n.ghostbus_position_duplicates_total / rep, 1)}% of ${fmt(rep)}` : "–"], ["Arrivals predicted", fmt(n.ghostbus_predictions_total ?? 0)]]);
   } catch { $("state").innerHTML = '<span class="dot stale"></span><span>Not responding</span>'; }
 }
 async function history() {
-  let rows = [];
+  let rows = [], W = null; try { const r = await fetch("/api/commute/stats"), d = await r.json(); if (d.watched != null) W = d; } catch { /* shown as – */ }
   try { const r = await fetch(HISTORY); if (r.ok) rows = (await r.text()).trim().split("\n").map((l) => JSON.parse(l)); } catch { /* shown as no measurements */ }
   const S = "var(--s1)", O = "var(--s2)", scored = rows.filter((r) => r.scored >= 20), n = scored.reduce((a, r) => a + r.scored, 0);
   if (n) {
     const w = (k) => scored.reduce((a, r) => a + r[k] * r.scored, 0) / n, a = w("official_mae_min"), b = w("ours_mae_min");
-    $("mon").textContent = `So far ${fmt(n)} live predictions: ${b.toFixed(2)} min average error, against ${a.toFixed(2)} for the official feed.`;
+    const days = Math.max(1, Math.ceil((rows.at(-1).t - rows[0].t) / 86400)), sum = (f) => rows.reduce((t, r) => t + (f(r) || 0), 0), last = rows.at(-1), tot = (o) => Object.values(o || {}).reduce((x, y) => x + y, 0);
+    $("mon").textContent = `So far ${fmt(n)} live predictions over ${days} ${days === 1 ? "day" : "days"}: ${b.toFixed(2)} min average error, against ${a.toFixed(2)} for the official feed.`;
+    const sent = sum((r) => tot(r.alerts?.sent)), right = sum((r) => tot(r.alerts?.right)), g = sum((r) => r.ghosts?.watched), gn = sum((r) => r.ghosts?.no_bus_came), un = Object.entries(last.unresolved_why || {}).map(([k, v]) => `${v} ${k}`).join(", ");
+    $("extra").innerHTML = table(["Live so far", ""], [["Commute alerts that were right", sent ? `${right} of ${sent}, for ${fmt(sum((r) => r.alerts?.known))} imaginary commuters` : "none sent yet"], ["Likely ghosts where no bus came while we watched", g ? `${gn} of ${g}` : "none seen yet"],
+      ["Predictions without a known arrival, last run", `${fmt(last.unresolved_pct, 1)}%${un ? ` (${esc(un)})` : ""}`], ["Commutes people are watching", W ? `${fmt(W.watched)}${W.watched_7_days ? `, ${fmt(W.watched_7_days)} for over a week` : ""}` : "–"], ["Alerts sent in the last 7 days", W ? fmt(Object.values(W.alerts).reduce((t, x) => t + Object.entries(x).reduce((y, [k, v]) => y + (k === "failed" || k === "gone" ? 0 : v), 0), 0)) : "–"]].map(([x, y]) => [esc(x), `<span style="white-space:normal">${y}</span>`]));
   }
   chart($("c-mae"), scored, [{ name: "Ghost Bus", color: S, get: (r) => r.ours_mae_min }, { name: "Official feed", color: O, get: (r) => r.official_mae_min }], { unit: " min", digits: 2 });
   chart($("c-cov"), scored, [{ name: "Inside the range", color: S, get: (r) => r.range_coverage_pct }], { unit: "%", digits: 1, ref: 80 });

@@ -8,7 +8,7 @@
 <meta property="og:title" content="Ghost Bus: is your bus actually coming?">
 <meta property="og:description" content="Live King County Metro arrivals checked against GPS, with calibrated arrival ranges and ghost-bus detection.">
 <meta name="theme-color" content="#f5f3ef" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="/icon.svg"><link rel="manifest" href="/app.webmanifest"><link rel="stylesheet" href="/vendor/maplibre-gl.css"><link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/app.webmanifest"><link rel="stylesheet" href="/vendor/maplibre-gl.css"><link rel="stylesheet" href="/style.css">
 </head>
 <body class="app">
 <div id="map" role="region" aria-label="Map of live buses and stops"></div>
@@ -21,6 +21,7 @@
     <button class="icon" id="clear" type="button" aria-label="Clear search" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </form>
   <nav id="chips" aria-label="Views">
+    <button data-view="commute"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></svg>My commute</button>
     <button data-view="near"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.2"/></svg>Near me</button>
     <button data-view="ghosts"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V11a6 6 0 0 1 12 0v9l-2-1.7L14 20l-2-1.7L10 20l-2-1.7z"/></svg>Ghosts <b id="n-ghosts"></b></button>
     <button data-view="late"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>Running late <b id="n-late"></b></button>
@@ -38,6 +39,6 @@
   </div>
 </main>
 <p class="sr" id="say" aria-live="polite"></p>
-<script src="/vendor/maplibre-gl.js" defer></script><script src="/app.js" defer></script>
+<script src="/vendor/maplibre-gl.js" defer></script><script src="/search.js" defer></script><script src="/commute.js" defer></script><script src="/app.js" defer></script>
 </body>
 </html>

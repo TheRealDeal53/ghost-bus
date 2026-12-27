@@ -29,7 +29,7 @@ for d in ("data", "api", "public"):
 
 for f in ("schedpack.npz", "nowcast.npz"):
     shutil.copy(MODELS / f, OUT / "data" / f)
-for f in ("nowcast.py", "schedpack.py", "trees.py"):
+for f in ("nowcast.py", "schedpack.py", "trees.py", "commute.py"):
     shutil.copy(ROOT / "python" / "ghostbus" / f, OUT / "api" / f"_{f}")
 z = np.load(MODELS / "schedpack.npz")
 meta = json.loads(z["meta"].tobytes().decode())
@@ -59,6 +59,7 @@ client = client.replace("from . import ROOT", "ROOT = Path(__file__).resolve().p
 bench = json.load(open(ROOT / "bench" / "results.json"))
 geo = json.load(open(EVAL / "geomatch.json"))
 now = json.load(open(EVAL / "nowcast_metrics.json"))
+alerts, byroute = json.load(open(EVAL / "alerts_metrics.json")), json.load(open(EVAL / "route_metrics.json"))
 results = {
     "benchmark": {"rows": bench["rows"], "geomean_p95_speedup": bench["geomean_p95_speedup"],
                   "geomean_ci": bench.get("geomean_p95_speedup_ci"), "geomean_p50_speedup": bench.get("geomean_speedup"), "geomean_p95_vs_duckdb": bench.get("geomean_p95_speedup_vs_duckdb"),
@@ -73,6 +74,9 @@ results = {
                  "by_horizon": [{k: h[k] for k in ("from", "to", "official_mae_min", "ours_mae_min")} for h in now["test"]["by_horizon"]],
                  "prospective": {d: r["agency_truth"]["10min"] for d, r in now.get("prospective", {}).items()}},
     "ghost_study": {"ghosts": 75, "routes": 17, "observable_trips": 3867, "rate_pct": 1.9},
+    "ghost_check": {k: alerts["ghosts"][k] for k in ("trips_followed", "flagged", "no_bus_ever_reported", "no_bus_within_10_min", "trips_with_no_gps_at_all", "of_those_flagged", "by_day")},
+    "alerts": {k: alerts["alerts"][k] for k in ("commutes", "outcome_known", "sent", "right", "by_kind", "caught", "quiet_when_fine")},
+    "routes": {k: byroute[k] for k in ("test_day", "min_trips", "routes_listed", "routes_with_too_few_trips", "better", "worse", "routes")},
     "chaos": {k: json.load(open(ROOT / "chaos" / "results" / f"{k}_crash.json")) for k in ("engine", "ingest")},
     "load": json.load(open(ROOT / "bench" / "load.json")) if (ROOT / "bench" / "load.json").exists() else None,
     "geomatch": {"off_shape_pct": geo["off_shape_pct"], "corrected_pct": geo["corrected_pct_of_off_shape"]},

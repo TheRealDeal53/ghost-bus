@@ -30,9 +30,9 @@ jobs:
       - uses: actions/setup-python@v6
         with: {python-version: "3.12", cache: pip}
       - run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release -DGHOSTDB_NATIVE=OFF && cmake --build engine/build --target ghostdb -j4
-      - run: pip install -q -r deploy/vercel/requirements.txt pytest httpx prometheus-client xgboost pandas requests
+      - run: pip install -q $(python -c "import tomllib; print(*tomllib.load(open('deploy/vercel/pyproject.toml', 'rb'))['project']['dependencies'])") pytest httpx prometheus-client xgboost pandas requests
       - run: python deploy/prepare.py
-      - run: PYTHONPATH=python python -m pytest -q python/tests/test_live_api.py python/tests/test_ingest.py
+      - run: PYTHONPATH=python python -m pytest -q python/tests/test_live_api.py python/tests/test_commute.py python/tests/test_ingest.py
       - name: kill -9 the engine 40 times while it writes
         run: python chaos/engine_crash.py 40
   stack:

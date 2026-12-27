@@ -36,3 +36,6 @@ bench/gdb_new/
 bench/pgdata/
 bench/positions.duckdb*
 data/monitor/
+
+# drafts for people, not part of the project
+outreach/

@@ -1,0 +1,19 @@
+[project]
+name = "ghost-bus-live"
+version = "2.0.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.165.0",
+  "gtfs-realtime-bindings==3.0.0",
+  "protobuf>=7.34",
+  "numpy>=2,<3",
+  "tzdata",
+  "vercel-cache==0.9.1",
+  "vercel-queue==0.11.6",
+  "vercel-schedules==0.1.6",
+  "pywebpush==2.5.0",
+]
+
+# The platform turns worker.py's queue subscriber into a private function: nothing on the internet can call it.
+[[tool.vercel.subscribers]]
+entrypoint = "worker"
