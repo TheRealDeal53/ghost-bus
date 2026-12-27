@@ -1,6 +1,7 @@
 # Known limitations
 
-* **One full test day** for arrivals, routes and alerts, one agency, no snow or major events. Live scoring runs every 3 hours, and it needs 14–30 days
+* **One full test day** for arrivals, routes and alerts, one agency, no snow or major events. Live scoring is scheduled for every 3 hours, but
+  GitHub had not started it by itself as of Dec 26, 2026 (the sessions so far were started by hand). It needs 14–30 days
   before its numbers mean much.
 * **Ghost precision rests on 42 flagged trips** (15 on the held-out day), and a bus with a dead GPS unit counts as a ghost.
 * **Alerts need the push services of Apple, Google or Mozilla**, and on iPhone the site must first be added to the Home Screen. The alert job

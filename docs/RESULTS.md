@@ -146,8 +146,9 @@ feed on 80, measurably worse on none, and 20 show no proven difference (the D Li
 
 ## On the live site — `scripts/monitor.py` → the `metrics` branch
 
-Every 3 hours a script that shares no code with the site records what riders are told, watches for 45 min, and scores arrivals, imaginary
-commuters' alerts and likely ghosts. Results are on the [health page](https://ghost-bus-one.vercel.app/health).
+A script that shares no code with the site records what riders are told, watches for 45 min, and scores arrivals, imaginary
+commuters' alerts and likely ghosts. Results are on the [health page](https://ghost-bus-one.vercel.app/health). It is scheduled
+for every 3 hours; as of Dec 26, 2026 GitHub had not started it by itself, so the three sessions so far were started by hand.
 
 The first run (Dec 26, 1,230 predictions) read 1.36 min against 1.63 for the official feed, but 22 % of predictions had no known arrival. The
 monitor now watches longer and, where the agency recorded no arrival, uses the moment GPS shows the bus within 60 m of the stop. Replayed

@@ -66,5 +66,5 @@ loads the recordings into the database. Copies built without it work, and the qu
 | `/api/metrics` | Prometheus counters and latency histograms |
 | the log | one JSON object per line. Every response has an `X-Request-Id`; search the log for it to see what happened to that request |
 
-[`watch.yml`](../.github/workflows/watch.yml) runs `scripts/watch.py` against the live site every 30 minutes. It fails, and GitHub sends an email, when the site is down,
+[`watch.yml`](../.github/workflows/watch.yml) is scheduled to run `scripts/watch.py` against the live site every 30 minutes (GitHub can start scheduled jobs late or skip them). It fails, and GitHub sends an email, when the site is down,
 unhealthy, or has logged a new server error. To send errors to a service such as Sentry instead, `Errors.add` in `python/ghostbus/obs.py` is the one place to change.
