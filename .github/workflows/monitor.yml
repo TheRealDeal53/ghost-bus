@@ -23,5 +23,5 @@ jobs:
       - name: Save history
         run: |
           cd out && git add history.jsonl
-          git -c user.name=ghostbus-monitor -c user.email=actions@users.noreply.github.com commit -qm "metrics $(date -u +%FT%H:%MZ)"
+          git -c user.name=TheRealDeal53 -c user.email=177897579+TheRealDeal53@users.noreply.github.com commit -qm "metrics $(date -u +%FT%H:%MZ)"
           git push -q origin metrics
