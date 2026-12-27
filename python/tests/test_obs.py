@@ -17,7 +17,8 @@ def test_a_crash_is_logged_counted_and_explained_to_the_rider(w, capsys, monkeyp
     assert r.status_code == 500 and "KeyError" not in r.text and r.json()["request"] == r.headers["x-request-id"]
     crash, req = (next(x for x in l if x["event"] == e) for l in [lines(capsys)] for e in ("unhandled", "request"))
     assert crash["error"] == "KeyError" and crash["where"].startswith("test_obs.py:") and crash["request"] == req["request"] == r.json()["request"]
-    assert crash["path"] == req["path"] == "/api/arrivals" and "575" not in json.dumps(req), "logs hold the route template, not what the rider asked for"
+    assert crash["path"] == req["path"] == "/api/arrivals", "logs hold the route template, not what the rider asked for"
+    assert set(req) == {"t", "level", "event", "request", "path", "status", "ms"}, "and nothing else that came from the rider"
     w.http.get("/api/arrivals?stop_id=575&route=7")
     g = next(iter(w.get("/api/errors")["days"].values()))["server"]
     assert [(x["n"], x["group"]) for x in g] == [(2, crash["group"])] and "secret" not in json.dumps(g)

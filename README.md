@@ -26,28 +26,23 @@ take the next one instead, and when to be at the stop. It can also warn your pho
 ## How it fits together
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 22, "rankSpacing": 40, "padding": 10}}}%%
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "padding": 12, "wrappingWidth": 300}}}%%
 flowchart TD
     feed(["King County Metro<br/>live GPS + arrival feeds"])
 
-    subgraph archive ["Archive"]
-        raw["Raw copy every 30 s"]
-        raw --> db[("GhostDB<br/>C++20 column store")]
-        raw --> train["Train, then test<br/>on an unseen day"]
-    end
+    feed --> raw["<b>Archive</b><br/>a raw copy every 30 s"]
+    feed --> match["<b>Live</b><br/>match buses to trips"]
 
-    subgraph live ["Live"]
-        match["Match buses to trips"]
-        match --> model["Predict arrival<br/>+ range"]
-        match --> ghost["Flag ghosts:<br/>overdue, never<br/>seen on GPS"]
-    end
-
-    feed --> archive
-    feed --> live
+    raw --> db[("GhostDB<br/>C++20 column store")]
+    raw --> train["Train, then test<br/>on an unseen day"]
+    match --> model["Predict arrival<br/>and a range"]
+    match --> ghost["Flag ghosts: overdue,<br/>never seen on GPS"]
     train -. "model" .-> model
-    db -. "query box" .-> site["Website"]
+
+    db -. "query box" .-> site["<b>Website</b>"]
     model --> site
     ghost --> site
+
     site --> push["Phone alerts<br/>(schedule + queue)"]
     site --> obs["Logs, grouped errors,<br/>uptime check"]
     site --> score["Independent score of<br/>what riders were told"]

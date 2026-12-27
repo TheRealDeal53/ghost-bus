@@ -56,8 +56,8 @@ deploy/deploy.sh    # tests, deploys, checks the live site (scripts/smoke.py), r
 
 ### Logs and errors
 
-`python/ghostbus/obs.py` writes one JSON line per failure or slow request, with the request's id and the route template but nothing a rider typed. Errors are grouped by what broke and
-where, and counted across serverless instances through the platform's cache. Script errors on riders' devices are reported to `/api/client-error` (at most 30 a minute are kept).
+`python/ghostbus/obs.py` writes one JSON line per failure or slow request, with the request's id and the route template, never the full address. A crash also logs
+its error message, which can quote a value from the request; that stays in the private log. Errors are grouped by what broke and where, and counted across serverless instances through the platform's cache. Script errors on riders' devices are reported to `/api/client-error` (at most 30 a minute are kept).
 [What to watch](DEPLOY.md#what-to-watch)
 
 ### Commute alerts without a database
