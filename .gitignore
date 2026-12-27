@@ -25,6 +25,7 @@ bench/gdb/
 .DS_Store
 bench/positions_parquet/
 !data/eval/geomatch.json
+!data/eval/ghost_rules.json
 !data/profile/
 data/profile/*
 !data/profile/offcpu.json

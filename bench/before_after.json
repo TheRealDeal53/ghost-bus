@@ -1,0 +1,87 @@
+{
+ "site": {
+  "requests_per_s": 200,
+  "seconds": 62,
+  "before": {
+   "p50_ms": 1.3,
+   "p95_ms": 870.8,
+   "p99_ms": 3262.8,
+   "max_ms": 3937.9,
+   "requests": 12197,
+   "failed": 0,
+   "dropped": 204
+  },
+  "after": {
+   "p50_ms": 1.2,
+   "p95_ms": 3.4,
+   "p99_ms": 79.4,
+   "max_ms": 1769.6,
+   "requests": 12400,
+   "failed": 0,
+   "dropped": 0
+  }
+ },
+ "engine": {
+  "rows": 30000000,
+  "same_answers": true,
+  "runs_per_query": 90,
+  "timing": "median, inside the engine, 10 threads",
+  "queries": [
+   {
+    "query": "late positions per route, last 2 h",
+    "before_ms": 0.819,
+    "after_ms": 0.183,
+    "faster": 4.5
+   },
+   {
+    "query": "one route, last 24 h: avg/max delay",
+    "before_ms": 0.649,
+    "after_ms": 0.057,
+    "faster": 11.3
+   },
+   {
+    "query": "worst routes by avg delay, all data",
+    "before_ms": 46.998,
+    "after_ms": 0.512,
+    "faster": 91.9
+   },
+   {
+    "query": "buses >= 10 min late, last 15 min",
+    "before_ms": 0.65,
+    "after_ms": 0.089,
+    "faster": 7.3
+   },
+   {
+    "query": "hourly delay profile, one route, all data",
+    "before_ms": 3.303,
+    "after_ms": 1.076,
+    "faster": 3.1
+   },
+   {
+    "query": "distinct buses per route, last 24 h",
+    "before_ms": 1.719,
+    "after_ms": 0.612,
+    "faster": 2.8
+   },
+   {
+    "query": "count late positions, all data",
+    "before_ms": 4.367,
+    "after_ms": 4.329,
+    "faster": 1.0
+   },
+   {
+    "query": "avg speed per bus, all data",
+    "before_ms": 53.846,
+    "after_ms": 22.247,
+    "faster": 2.4
+   },
+   {
+    "query": "avg delay per route and hour, all data",
+    "before_ms": 154.507,
+    "after_ms": 79.467,
+    "faster": 1.9
+   }
+  ],
+  "geomean_faster_seven": 6.05
+ }
+}

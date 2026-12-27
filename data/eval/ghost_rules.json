@@ -1,0 +1,160 @@
+{
+ "chosen_on": {
+  "days": [
+   "20261201",
+   "20261202"
+  ],
+  "trips_followed": 3990,
+  "trips_with_no_gps_at_all": 87,
+  "first": {
+   "flagged": 1441,
+   "false_warnings": 1363,
+   "precision": {
+    "right": 78,
+    "of": 1441,
+    "pct": 5.4,
+    "ci": [
+     4.4,
+     6.7
+    ]
+   },
+   "caught": {
+    "right": 78,
+    "of": 87,
+    "pct": 89.7,
+    "ci": [
+     81.5,
+     94.5
+    ]
+   }
+  },
+  "current": {
+   "flagged": 27,
+   "false_warnings": 6,
+   "precision": {
+    "right": 21,
+    "of": 27,
+    "pct": 77.8,
+    "ci": [
+     59.2,
+     89.4
+    ]
+   },
+   "caught": {
+    "right": 21,
+    "of": 87,
+    "pct": 24.1,
+    "ci": [
+     16.4,
+     34.1
+    ]
+   }
+  }
+ },
+ "held_out": {
+  "days": [
+   "20261214",
+   "20261226"
+  ],
+  "trips_followed": 6252,
+  "trips_with_no_gps_at_all": 129,
+  "first": {
+   "flagged": 2745,
+   "false_warnings": 2640,
+   "precision": {
+    "right": 105,
+    "of": 2745,
+    "pct": 3.8,
+    "ci": [
+     3.2,
+     4.6
+    ]
+   },
+   "caught": {
+    "right": 105,
+    "of": 129,
+    "pct": 81.4,
+    "ci": [
+     73.8,
+     87.2
+    ]
+   }
+  },
+  "current": {
+   "flagged": 26,
+   "false_warnings": 6,
+   "precision": {
+    "right": 20,
+    "of": 26,
+    "pct": 76.9,
+    "ci": [
+     57.9,
+     89.0
+    ]
+   },
+   "caught": {
+    "right": 20,
+    "of": 129,
+    "pct": 15.5,
+    "ci": [
+     10.3,
+     22.7
+    ]
+   }
+  }
+ },
+ "all": {
+  "days": [
+   "20261201",
+   "20261202",
+   "20261214",
+   "20261226"
+  ],
+  "trips_followed": 10242,
+  "trips_with_no_gps_at_all": 216,
+  "first": {
+   "flagged": 4186,
+   "false_warnings": 4003,
+   "precision": {
+    "right": 183,
+    "of": 4186,
+    "pct": 4.4,
+    "ci": [
+     3.8,
+     5.0
+    ]
+   },
+   "caught": {
+    "right": 183,
+    "of": 216,
+    "pct": 84.7,
+    "ci": [
+     79.3,
+     88.9
+    ]
+   }
+  },
+  "current": {
+   "flagged": 53,
+   "false_warnings": 12,
+   "precision": {
+    "right": 41,
+    "of": 53,
+    "pct": 77.4,
+    "ci": [
+     64.5,
+     86.5
+    ]
+   },
+   "caught": {
+    "right": 41,
+    "of": 216,
+    "pct": 19.0,
+    "ci": [
+     14.3,
+     24.7
+    ]
+   }
+  }
+ }
+}

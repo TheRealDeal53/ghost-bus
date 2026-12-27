@@ -1,0 +1,39 @@
+{
+ "window": [
+  "2026-12-14 16:30",
+  "2026-12-14 17:30"
+ ],
+ "snapshots": 119,
+ "busiest": {
+  "buses": 703,
+  "trips": 1411,
+  "stop_predictions_in_feed": 40231
+ },
+ "update_ms": {
+  "p50": 44.6,
+  "p95": 59.3,
+  "max": 92.1
+ },
+ "answer_ms": {
+  "p50": 6.3,
+  "p95": 7.3,
+  "max": 15.8
+ },
+ "network_ms": {
+  "p50": 423.9,
+  "p95": 440.2,
+  "max": 467.8
+ },
+ "network_predictions_p50": 10429,
+ "ingest": {
+  "rows": 81111,
+  "seconds": 8.39,
+  "rows_per_s": 9670,
+  "snapshot_ms": {
+   "p50": 60.5,
+   "p95": 137.5,
+   "max": 501.4
+  },
+  "times_real_time": 428
+ }
+}

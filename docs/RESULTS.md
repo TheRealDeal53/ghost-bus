@@ -7,6 +7,9 @@
 | Arrival error vs the official feed | **1.81 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.9–14.7), on 5,025 trips of a day 12 days after training | `data/eval/nowcast_metrics.json` |
 | Predicted ranges | 79.3 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
 | Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
+| Speed-ups, the code before against the code after | p95 under load **871 → 3.4 ms**; average delay per route over 30 M rows **47 → 0.5 ms**; the seven benchmark queries **6.0×** | `bench/before_after.json` |
+| New feed file to fresh answers | **45 ms** (p95 59 ms) for 703 buses, 1,411 trips and 40,231 stop predictions at rush hour | `bench/live_path.json` |
+| False ghost warnings | **2,640 → 6** on two held-out days: precision 4 % → 77 %, while flagging 16 % of the trips without GPS instead of 81 % | `data/eval/ghost_rules.json` |
 | Crash safety | 60 `kill -9` during writes: 0 of 845,130 acknowledged rows lost. 12 `kill -9` of the Kafka consumer plus a corrupt message: table identical to an undisturbed run | `chaos/results/` |
 | Ghost trips (batch study) | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
@@ -54,14 +57,46 @@ How to read it:
 
 The Dec 14 version of this table said 21×. The engine changed since (block sums, grouping by runs of equal keys, time
 pruning over flat arrays, results handed to Python a column at a time), and so did the method, so the two are not comparable.
+Like for like, the engine changes made these queries 6.0× faster: see the next section.
 
 **Storage:** 9.3 bytes/row: 0.28 GB versus 4.13 GB for PostgreSQL with its indexes (14.8×), 10.8×
 smaller than the PostgreSQL heap, 9.2× smaller than the CSV. Load: 26 s versus 29 s COPY + 50 s
 indexing. DuckDB loads faster (6 s) and takes 0.70 GB, 2.5× GhostDB's size.
 
+## Before and after — `bench/before_after.py` → `bench/before_after.json`
+
+Two changes, each measured by running the code from just before it, taken from git, against today's.
+
+**The engine.** A profile (next section) put 37 % of CPU time in hash aggregation. Blocks now store their columns' sums, and grouping looks up its hash
+table once per run of equal keys. Both builds load the same 30 M rows, must return the same answers, then take turns: 90 runs per query, medians,
+timed inside the engine, 10 threads.
+
+| Query | Before, ms | After, ms | Faster |
+|---|---|---|---|
+| late positions per route, last 2 h | 0.82 | 0.18 | 4.5× |
+| one route, last 24 h: avg/max delay | 0.65 | 0.06 | 11.3× |
+| worst routes by avg delay, all data | 47 | 0.51 | 91.9× |
+| buses >= 10 min late, last 15 min | 0.65 | 0.09 | 7.3× |
+| hourly delay profile, one route, all data | 3.3 | 1.1 | 3.1× |
+| distinct buses per route, last 24 h | 1.7 | 0.61 | 2.8× |
+| count late positions, all data | 4.4 | 4.3 | 1.0× |
+| avg speed per bus, all data | 54 | 22 | 2.4× |
+| avg delay per route and hour, all data | 155 | 79 | 1.9× |
+
+Geometric mean over the seven queries of the benchmark above (the first seven here): **6.0×**. A stored sum answers the third one; it cannot answer the last two, which
+gain from grouping by runs alone. A plain scan ("count late positions") gained nothing.
+
+**The site.** Every feed refresh used to stall every request. Both servers got the same open-loop load at the same time, 200 requests/s for 62 s, on the live
+feed: p95 fell from **871 ms to 3.4 ms**, with no failed requests. The median was 1.3 ms before and 1.2 ms after, which is why a test that only looks at typical
+requests would miss it. An earlier run read 905 → 2.2 ms. p99 moves between runs with the agency's download speed (3.3 s → 79 ms here). (Until Dec 26 this page said 1,634 → 3 ms,
+from a 13-second run in which one stall weighed too much.)
+
+**One feed file, end to end** (`bench/live_path.py`): at rush hour a new file becomes fresh statuses for the whole network in 45 ms, and one rider's answer takes 6 ms more.
+On the live server, 40 refreshes on a Saturday night took a median 107 ms and at most 158 ms, download included.
+
 ## Where the time goes — `docker/profile.sh` (Linux, perf + bpftrace) → `data/profile/`
 
-Measured before the Dec 26 engine changes, which it motivated. perf (on-CPU sampling) over the engine benchmark queries: 35 % in hash aggregation (`AggTable::group`
+Measured before the Dec 26 engine changes, which it motivated. perf (on-CPU sampling) over the engine benchmark queries: 37 % in hash aggregation (`AggTable::group`
 + `update_agg`), 16 % decoding integer columns, 7 % decoding Gorilla floats, 10 % in malloc/free. An
 eBPF probe on `sched_switch` measures what sampling cannot see, time spent off the CPU: workers were
 blocked only **3.9 %** of the time, and 95 % of context switches were preemptions of runnable threads.
@@ -104,23 +139,25 @@ serverless function computes exactly what training computed, with the same file 
 Limits: one full test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
 so its own score comes from the live monitor (`scripts/monitor.py`), which shares no code with the model.
 
-## Is a "likely ghost" really a ghost? — `ghostbus.alerts_eval` → `data/eval/alerts_metrics.json`
+## Is a "likely ghost" really a ghost? — `ghostbus.alerts_eval --rules` → `data/eval/ghost_rules.json`
 
 The live site cannot wait for a trip to end before it warns someone, so its rule is a prediction, and it has a precision. The rule
 is replayed poll by poll over the archive; a flag is right when no bus ever reported on that trip.
 
-| | Flagged | Never had a bus | Precision (95 % CI) |
-|---|---|---|---|
-| first rule, Dec 1–2 | 421 | 73 | 17 % |
-| current rule, Dec 1–2 (used to choose it) | 27 | 21 | 78 % |
-| **current rule, Dec 14 (held out)** | **15** | **11** | **73 %** (48–89) |
-| current rule, all three days | 42 | 32 | 76 % (62–86) |
+| | Flagged | Never had a bus | False warnings | Precision (95 % CI) | Trips without GPS it flagged |
+|---|---|---|---|---|---|
+| first rule, Dec 1–2 | 1,441 | 78 | 1,363 | 5 % (4–7) | 90 % |
+| current rule, Dec 1–2 (used to choose it) | 27 | 21 | 6 | 78 % (59–89) | 24 % |
+| first rule, Dec 14 and 26 (held out) | 2,745 | 105 | 2,640 | 4 % (3–5) | 81 % |
+| **current rule, Dec 14 and 26 (held out)** | **26** | **20** | **6** | **77 %** (58–89) | 16 % |
 
-The first rule flagged trips whose bus was only late to start, and trips near their end. The current one waits 15 min, remembers
-which trips had a bus today, and stays silent when the agency already expects the bus late.
+6,252 trips were followed from start to end on the two held-out days (Dec 26 up to 9:40 pm). The first rule called a trip a ghost whenever no bus was
+reporting on it 10 min after its start, so it also flagged buses that were late to start and buses that had already run and gone quiet. The current one
+waits 15 min, remembers which trips had a bus today, and stays silent when the agency already expects the bus late.
 
-It misses most of them: of 130 trips with no GPS at all, 32 were flagged. The others are shown as "no GPS yet", "starts late" or
-"canceled", or left the feed too soon. And no GPS is not proof of no bus: a bus with a dead unit looks the same. The sample is small, so the live
+The price is recall: of 129 held-out trips with no GPS at all it flagged 20, where the first rule flagged 105. That is deliberate, because a false "not coming" makes
+someone miss a real bus. The others are shown as "no GPS yet", "starts late" or "canceled", or left the feed too soon. (Until Dec 26 this table gave the
+first rule 421 flags and 17 %. That count came from a half-changed rule and a looser method.) And no GPS is not proof of no bus: a bus with a dead unit looks the same. The sample is small, so the live
 monitor keeps counting.
 
 ## Commute alerts — `ghostbus.alerts_eval` → `data/eval/alerts_metrics.json`
@@ -164,8 +201,8 @@ What breaking it on purpose found, all fixed and now covered by a test:
 * One undecodable message stopped the consumer for good, and one missing half-snapshot stopped offsets from ever
   being committed. Bad messages now go to `data/deadletter`; halves are dropped after 2 min.
 * The feed sometimes sends NaN coordinates, which passed the "is it 0,0" check.
-* Every feed refresh stalled all requests for 1–2 s, invisible to a closed-loop test. Under an open-loop load of
-  200/s, p95 fell from 1,634 ms to 3 ms once requests stopped waiting for the refresh.
+* Every feed refresh stalled all requests for 1–2 s, invisible to a closed-loop test. Over a
+  minute at 200 requests/s, p95 fell from 871 ms to 3.4 ms once requests stopped waiting for the refresh (see *Before and after*).
 * On x86 the LLVM backend passed an ARM-only flag, and a failed compile failed the query. It now interprets instead.
 * The site showed buses waiting at their first stop as up to 28 min *early*, reading a layover as progress.
 

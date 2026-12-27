@@ -19,7 +19,7 @@ take the next one instead, and when to be at the stop. It can also warn your pho
 | **13.7% less error** | than the agency's own arrival times, 10 minutes ahead (1.81 → 1.56 min, 5,025 trips on a day the model never saw) |
 | **62× faster** | than indexed PostgreSQL at p95, on a time-series database written from scratch in C++20 (6.2× faster than DuckDB) |
 | **0 of 845,130 rows lost** | after killing the database 60 times while it was writing |
-| **84.5% of alerts right** | in a replay of 3,046 commutes; 11 of 15 buses called ghosts never appeared |
+| **84.5% of alerts right** | in a replay of 3,046 commutes; 20 of 26 buses called ghosts never appeared, over two test days |
 
 [How each number was measured](docs/RESULTS.md) · [What is not proven yet](docs/LIMITATIONS.md)
 
@@ -52,8 +52,8 @@ flowchart TD
 
 ## How we got to 62×
 
-The first version, with step 1 only, measured 21× (with a looser method, so the two numbers are not strictly comparable). A profiler picked what to do
-next: 35% of the time was in hash aggregation and 16% in decoding integers.
+The first version, with step 1 only, measured 21× (with a looser method, so the two numbers are not strictly comparable; like for like, the steps below made these queries [6× faster](docs/RESULTS.md#before-and-after--benchbefore_afterpy--benchbefore_afterjson)). A profiler picked what to do
+next: 37% of the time was in hash aggregation and 16% in decoding integers.
 
 1. **Read less.** Rows are stored in blocks of 4,096, one route per block, sorted by bus and time. Each block keeps the smallest and largest value of every column, so
    "late buses in the last 2 hours" skips 7,228 of 7,261 blocks without opening them.
@@ -75,9 +75,9 @@ same tests, and neither is why it is fast.
 | Our own column store | PostgreSQL, DuckDB | Knowing the shape of the data (one route per block, sorted by bus) is what lets most blocks be skipped. It also fits inside the website's own process | We own the bugs: hence `kill -9` tests, three sanitizers, and 1,800 queries compared with a brute-force answer |
 | Features from **one** feed snapshot | A server that tracks every bus | Any copy of the site can answer the first request it gets. The feed itself still carries each bus's last few stops | A little accuracy, and no memory of a bus that went silent, except a small shared list |
 | Trees run with numpy | XGBoost on the server | XGBoost needs SciPy too: a 42 MB download even without its GPU parts. The exported model is 0.65 MB and needs only numpy, and a test holds the two equal | Slower in bulk: 2,161 arrivals at once take about 0.1 s. One bus's next 12 stops take 0.5 ms |
-| One request refreshes the feed, the rest get the last copy | Everyone waiting for it | p95 at 200 requests/s fell from 1,634 ms to 3 ms | A rider can see data a few seconds older |
+| One request refreshes the feed, the rest get the last copy | Everyone waiting for it | p95 at 200 requests/s fell from 871 ms to 3 ms | A rider can see data a few seconds older |
 | Correct the agency's estimate | Predict from scratch | It is already within 1.8 minutes on average, 10 minutes ahead. The model only has to learn where it is usually wrong | We go down when their feed does, and say so |
-| A ghost rule that misses most ghosts | Flagging everything suspicious | A false "not coming" makes someone miss a real bus, which is worse than waiting | It caught 32 of 130 trips without GPS |
+| A ghost rule that misses most ghosts | Flagging everything suspicious | A false "not coming" makes someone miss a real bus, which is worse than waiting | It caught 20 of 129 trips without GPS on two held-out days |
 | Schedule + queue for alerts | A database of users | No accounts, names or emails. A saved commute is a stop, a route, a time and the browser's push address, and turning alerts off deletes it | Tied to Vercel, and may start up to 15 minutes late, so it starts early |
 | Plain JavaScript | A framework | The first page needs no build step and no map until one is shown | More care needed by hand: hence tests in a real browser |
 

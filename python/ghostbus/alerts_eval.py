@@ -14,12 +14,14 @@ A model is only scored on days it was not trained on: 2026-12-14 uses one traine
 
   python -m ghostbus.alerts_eval --early      train the Dec 1-2 model (needs xgboost, ~2 min)
   python -m ghostbus.alerts_eval              -> data/eval/alerts_metrics.json
+  python -m ghostbus.alerts_eval --rules      the first ghost rule against today's, same days (~1 min) -> data/eval/ghost_rules.json
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import random
 import sys
 import time
@@ -37,11 +39,26 @@ from .realtime import archive_snapshots, load_snapshot
 
 EARLY = OUT / "early_model.npz"
 RESULTS = DATA / "eval" / "alerts_metrics.json"
+RULES = DATA / "eval" / "ghost_rules.json"
 DAYS = {"20261201": None, "20261202": None, "20261214": EARLY, "20261226": DATA / "models" / "nowcast.npz"}  # None: ghosts only
 MAX_GAP_S, CHUNK = 180, 40
 RIGHT = {"late": lambda late: late >= 180, "early": lambda late: late <= -60, "missing": lambda late: late is None or late >= 600, "canceled": lambda late: late is None,
          "not_left": lambda late: late is None or late >= 180}
 _api = None
+
+
+def first_rule(u, s, b_on, now, veh, active, start, end) -> str:
+    """The rule the site started with (commit cbbf7f2), kept to measure what replacing it changed."""
+    if u["canceled"]:
+        return "canceled"
+    if b_on is not None:
+        return "tracked"
+    if start is None or now < start + 600:
+        return "upcoming"
+    asg = veh.get(u["vehicle"]) if u["vehicle"] else None
+    if asg is not None and asg["trip"] and asg["trip"] != u["trip"] and now - asg["ts"] < 600:
+        return "late_start"
+    return "likely_ghost" if now <= end + 300 else "ended"
 
 
 def site(model):
@@ -51,6 +68,8 @@ def site(model):
         sys.path.insert(0, str(ROOT / "deploy" / "vercel" / "api"))
         import index
         _api = index
+        if os.environ.get("GHOST_RULE") == "first":
+            index.trip_status = first_rule
         if model:
             from .nowcast_train import load_model
             index.MODEL = load_model(model)
@@ -204,9 +223,29 @@ def summarise(G, A) -> dict:
     return out
 
 
+def compare_rules(workers: int) -> dict:
+    """Both ghost rules over the same recordings. The current one was chosen on Dec 1-2, so only later days are a fair test."""
+    out = {}
+    for rule in ("first", "current"):
+        os.environ["GHOST_RULE"] = rule  # read by each worker in site()
+        by = {}
+        for day in DAYS:
+            with ProcessPoolExecutor(workers) as ex:
+                by[day] = run_day(day, None, ex)[0]
+        for part, days in (("chosen_on", ["20261201", "20261202"]), ("held_out", [d for d in DAYS if d > "20261202"]), ("all", list(DAYS))):
+            G = [g for d in days for g in by[d]]
+            f = [g for g in G if g["flagged"]]
+            none = [g for g in G if not g["seen"]]
+            out.setdefault(part, {"days": days, "trips_followed": len(G), "trips_with_no_gps_at_all": len(none)})[rule] = {
+                "flagged": len(f), "false_warnings": sum(g["seen"] for g in f), "precision": share(sum(not g["seen"] for g in f), len(f)),
+                "caught": share(sum(bool(g["flagged"]) for g in none), len(none))}
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--early", action="store_true")
+    ap.add_argument("--rules", action="store_true")
     ap.add_argument("--day", action="append")
     ap.add_argument("--workers", type=int, default=6)
     a = ap.parse_args(argv)
@@ -215,6 +254,11 @@ def main(argv=None):
         days = ["20261201", "20261202"]
         b, widen, _ = pipeline(days, days[:1], days[-1])
         save(b, widen, EARLY, {"trained_on": days})
+        return
+    if a.rules:
+        r = compare_rules(a.workers)
+        RULES.write_text(json.dumps(r, indent=1) + "\n")
+        print(json.dumps(r, indent=1))
         return
     G, A, t = [], [], time.time()
     for day in a.day or DAYS:

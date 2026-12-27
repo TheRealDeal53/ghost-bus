@@ -3,7 +3,7 @@
 * **One full test day** for arrivals, routes and alerts, one agency, no snow or major events. Live scoring is scheduled for every 3 hours, but
   GitHub had not started it by itself as of Dec 26, 2026 (the sessions so far were started by hand). It needs 14–30 days
   before its numbers mean much.
-* **Ghost precision rests on 42 flagged trips** (15 on the held-out day), and a bus with a dead GPS unit counts as a ghost.
+* **Ghost precision rests on 53 flagged trips** (26 on the two held-out days), and a bus with a dead GPS unit counts as a ghost.
 * **Alerts need the push services of Apple, Google or Mozilla**, and on iPhone the site must first be added to the Home Screen. The alert job
   may start up to 15 min late on the free plan, so it is scheduled 35 min before the bus.
 * **The one-container version has no phone alerts** (they use Vercel's scheduler), and the Render button has not been tried on Render itself.
