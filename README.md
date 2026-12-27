@@ -315,7 +315,7 @@ docker build -f docker/postgis.Dockerfile -t ghostbus-postgis docker
 docker run -d -p 54330:5432 -e POSTGRES_USER=ghost -e POSTGRES_PASSWORD=ghost -e POSTGRES_DB=ghostbus ghostbus-postgis
 ghostbus geomatch                                            # PostGIS map-matching
 ghostbus evaluate --save data/eval/full && ghostbus gbm      # replay + XGBoost/SHAP
-python bench/make_dataset.py && bench/pg.sh start && python bench/compare.py   # vs PostgreSQL and DuckDB
+bench/run_full.sh                                            # vs PostgreSQL and DuckDB, about 20 min, plugged in
 for d in 20261201 20261202 20261214; do python -m ghostbus.nowcast_data --day $d; done; python -m ghostbus.nowcast_train
 python chaos/engine_crash.py; scripts/kafka.sh start && python chaos/ingest_crash.py            # kill -9 tests
 k6 run -e BASE=http://127.0.0.1:8790 -e OUT=raw.json bench/load.js && python bench/load_report.py raw.json

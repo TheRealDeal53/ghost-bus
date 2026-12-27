@@ -20,7 +20,9 @@ max_parallel_workers_per_gather = 8
 max_parallel_workers = 10
 max_worker_processes = 12
 random_page_cost = 1.1               # SSD
-max_wal_size = 8GB
+max_wal_size = 2GB
+wal_level = minimal
+max_wal_senders = 0
 CONF
     fi
     "$BIN/pg_ctl" -D "$DIR" -l "$DIR/log" -w start >/dev/null

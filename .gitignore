@@ -32,6 +32,7 @@ data/profile/*
 !data/profile/timings.json
 !data/models/schedpack.npz
 !data/models/nowcast.npz
+bench/gdb_new/
 bench/pgdata/
 bench/positions.duckdb*
 data/monitor/
