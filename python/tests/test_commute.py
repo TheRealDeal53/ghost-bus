@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_live_api import DAY, NOW, SITE, w  # noqa: F401
+from world import DAY, NOW, SITE
 
 sys.path.insert(0, str(SITE))
 import _commute as cw  # noqa: E402  (the copy the site runs)

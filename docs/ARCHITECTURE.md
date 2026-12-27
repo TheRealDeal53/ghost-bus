@@ -39,6 +39,24 @@
 deploy/deploy.sh    # tests, deploys, checks the live site (scripts/smoke.py), rolls back if it is not healthy
 ```
 
+### The pages
+
+| File in `public/` | What it does |
+|---|---|
+| `index.html`, `app.js`, `search.js` | the rider's page: one search box, one answer |
+| `verdict.js` | all the wording for "is it coming?". It never touches the page, so it is tested alone |
+| `map.js` | the map, downloaded only when a page shows one |
+| `commute.js`, `sw.js` | phone alerts |
+| `about.html`, `health.html` | how it works and how accurate it is; what the live system is doing now |
+
+`serve.py` puts the API and these pages on one port. Local work, the browser tests and the container all use it.
+
+### Logs and errors
+
+`python/ghostbus/obs.py` writes one JSON line per failure or slow request, with the request's id and the route template but nothing a rider typed. Errors are grouped by what broke and
+where, and counted across serverless instances through the platform's cache. Script errors on riders' devices are reported to `/api/client-error` (at most 30 a minute are kept).
+[What to watch](DEPLOY.md#what-to-watch)
+
 ### Commute alerts without a database
 
 * A saved commute is one Vercel Schedule: a cron 35 min before the bus, Seattle time, carrying the stop, route, time and push address.

@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -14,6 +15,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <thread>
 
 #include "ghostdb/bitstream.h"
 #include "ghostdb/codecs.h"
@@ -648,6 +650,95 @@ static void test_aggregation_paths() {
   }
 }
 
+// Speed that a slow CI machine cannot hide or fake: how much of the table a query touches. Every fast
+// path is a way to read less, so losing one shows up here as a number, not as a noisy timing.
+static void test_work_budgets() {
+  std::string dir = tmpdir("budget");
+  const int routes = 20, minutes = 60 * 24;
+  std::vector<Row> rows;  // one day: 20 routes, 5 buses each, a report a minute, like the real feed
+  std::mt19937 rng(5);
+  for (int m = 0; m < minutes; ++m)
+    for (int r = 0; r < routes; ++r)
+      for (int b = 0; b < 5; ++b) {
+        Row x{};
+        x.ts = 1796150000000 + int64_t(m) * 60000 + int64_t(rng() % 20) * 1000;
+        x.route = "R" + std::to_string(r);
+        x.vehicle = "v" + std::to_string(r * 5 + b);
+        x.trip = "t" + std::to_string(r * 1000 + b * 100 + m / 60);
+        x.lat = 47.6 + m * 1e-5 + b * 1e-3;
+        x.lon = -122.3 - m * 1e-5;
+        x.speed = double(rng() % 20);
+        x.bearing = double((rng() % 8) * 45);
+        x.delay = int32_t(rng() % 600);
+        x.stop_seq = m % 60;
+        rows.push_back(x);
+      }
+  ThreadPool pool(3);
+  {
+    Table t(dir);
+    append_rows(t, rows, 0, rows.size());
+  }
+  Table t(dir);
+  const uint64_t n = rows.size(), sealed = t.stats().sealed_rows, open_rows = t.stats().active_rows;
+  CHECK(sealed > n / 2 && sealed + open_rows == n);
+  auto q = [&](const std::string& s) { return run_query(s, t, pool, nullptr, {}); };
+  const std::string last_hour = std::to_string(rows.back().ts - 3600000);
+
+  auto one_route = q("SELECT count(*), max(delay) FROM positions WHERE route = 'R7'");  // other routes are never opened
+  CHECK(one_route.rows[0][0].i == 5 * minutes);
+  CHECK(one_route.stats.blocks_skipped * routes >= one_route.stats.blocks_total * (routes - 1));
+  auto recent = q("SELECT avg(speed) FROM positions WHERE ts >= " + last_hour);  // a day of history does not slow down "now"
+  CHECK(recent.stats.rows_scanned <= open_rows + sealed / 4);
+  auto totals = q("SELECT route, count(*), avg(delay) FROM positions GROUP BY route");  // answered from block headers
+  CHECK(totals.rows.size() == size_t(routes) && totals.stats.rows_scanned == open_rows);
+  auto nothing = q("SELECT count(*) FROM positions WHERE route = 'R7' AND delay > 100000");  // zone maps rule out every block
+  CHECK(nothing.rows[0][0].i == 0 && nothing.stats.rows_scanned <= open_rows);
+  // storage: 10 columns in 80+ raw bytes a row must stay well under a quarter of that
+  CHECK(double(t.stats().segment_file_bytes) / double(sealed) < 20.0);
+}
+
+// Riders query while positions arrive. A reader must always see whole batches, never fewer rows than before,
+// and never a row twice while blocks are sealed and written out. The TSan build in CI looks for races here.
+static void test_readers_during_writes() {
+  std::string dir = tmpdir("concurrent");
+  auto rows = make_rows(60000, 91);
+  for (auto& r : rows) r.route = (r.route < "100012") ? "A" : "B";  // few routes, so blocks seal while readers run
+  const size_t batch = 500;
+  TableOptions opt;
+  opt.checkpoint_blocks = 3;  // write segments often
+  Table t(dir, opt);
+  std::atomic<bool> done{false};
+  std::atomic<int> torn{0}, shrank{0}, wrong{0}, reads{0};
+  std::vector<std::thread> readers;
+  for (int k = 0; k < 3; ++k)
+    readers.emplace_back([&, k] {
+      ThreadPool pool(k);  // on its own, and with workers
+      int64_t before = 0;
+      do {
+        auto rs = run_query("SELECT count(*), count_distinct(route) FROM positions", t, pool, nullptr, {});
+        const int64_t c = rs.rows[0][0].i;
+        torn += c % int64_t(batch) != 0;
+        shrank += c < before;
+        before = c;
+        auto g = run_query("SELECT route, count(*) FROM positions GROUP BY route", t, pool, nullptr, {});
+        int64_t sum = 0;
+        for (auto& r : g.rows) sum += r[1].i;
+        wrong += sum < c || sum % int64_t(batch) != 0;
+        reads++;
+      } while (!done);
+    });
+  for (size_t i = 0; i < rows.size(); i += batch) append_rows(t, rows, i, i + batch);
+  done = true;
+  for (auto& r : readers) r.join();
+  ThreadPool pool(2);
+  CHECK(torn == 0);
+  CHECK(shrank == 0);
+  CHECK(wrong == 0);
+  CHECK(reads >= 3);
+  CHECK(count_rows(t, pool) == int64_t(rows.size()));
+  CHECK(t.stats().segments > 0);
+}
+
 #ifdef GHOSTDB_GTEST
 TEST(Bitstream, RandomWidthRoundTrip) { test_bitstream(); }
 TEST(Codecs, TimestampFloatIntegerRoundTrip) { test_codecs(); }
@@ -656,6 +747,8 @@ TEST(Storage, WalCrashRecoveryAndTornTail) { test_persistence(); }
 TEST(Storage, ReopenCyclesKeepManifestAndLock) { test_reopen_cycles(); }
 TEST(Query, DifferentialAgainstReference) { test_queries(); }
 TEST(Query, AggregationPathsAndOldSegments) { test_aggregation_paths(); }
+TEST(Query, WorkBudgets) { test_work_budgets(); }
+TEST(Storage, ReadersDuringWrites) { test_readers_during_writes(); }
 #else
 int main() {
   std::cout << "bitstream\n";
@@ -671,6 +764,9 @@ int main() {
   test_queries();
   std::cout << "aggregation paths + previous segment format\n";
   test_aggregation_paths();
+  std::cout << "work budgets + readers during writes\n";
+  test_work_budgets();
+  test_readers_during_writes();
   std::cout << (g_fail ? "FAILED " : "OK ") << g_checks - g_fail << "/" << g_checks << " checks passed\n";
   return g_fail ? 1 : 0;
 }

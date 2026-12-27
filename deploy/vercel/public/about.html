@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Ghost Bus works</title>
+<meta name="description" content="How Ghost Bus tells real buses from ghosts, how accurate it is on every route, and the C++ database underneath.">
+<meta property="og:title" content="How Ghost Bus works"><meta property="og:description" content="How it tells real buses from ghosts, how accurate it is, and the C++ database underneath.">
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/about.css">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 23V12a7 7 0 0 1 14 0v11l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z" fill="var(--bg)"/><circle cx="13.5" cy="13" r="1.6" fill="currentColor"/><circle cx="18.5" cy="13" r="1.6" fill="currentColor"/></svg> Ghost Bus</a>
+  <nav><a href="/health">Live status</a><a href="https://github.com/TheRealDeal53/ghost-bus">Source code</a><a class="btn primary" href="/">Check my bus</a></nav>
+</header>
+
+<section class="open">
+  <h1>Some of the buses on your app don't exist.</h1>
+  <p>When a trip has no bus, transit apps often keep counting down anyway. You wait, the number hits zero, and nothing comes. Riders call it a ghost bus. This site checks every trip in King County against live GPS and tells you which ones to believe.</p>
+</section>
+
+<section><h2>How it decides</h2>
+  <ol class="steps">
+    <li><b>Is there a bus?</b><p>Every 20 seconds or so it reads where each bus is, and matches it to the trips riders are being promised.</p></li>
+    <li><b>When will it get to you?</b><p>A model corrects the official time using where the bus really is, how late it has been running, and the bus ahead of it.</p></li>
+    <li><b>Should you count on it?</b><p>If a trip is 15 minutes overdue and no bus has ever shown up for it, you're told not to wait, and which bus to take instead.</p></li>
+  </ol>
+</section>
+
+<section><h2>Does it work?</h2><p class="sub" id="tested"></p>
+  <div class="proof" id="proof"></div>
+  <h3>Average error, by how far away the bus is</h3>
+  <div class="key"><span><i style="background:var(--s2)"></i>Official time</span><span><i style="background:var(--s1)"></i>Ghost Bus</span></div>
+  <div class="bars" id="bars"></div>
+</section>
+
+<section id="accuracy"><h2>How good is it on your route?</h2><p class="sub" id="routesub"></p>
+  <label class="pickroute" for="route">Route <select id="route"></select></label>
+  <div id="report" aria-live="polite"></div>
+  <details><summary>Compare every route</summary><div class="seg" role="group" aria-label="Sort routes"><button type="button" data-sort="trips" aria-pressed="true">Busiest</button><button type="button" data-sort="off" aria-pressed="false">Least accurate</button><button type="button" data-sort="better" aria-pressed="false">Most improved</button></div><div class="scroll" id="table"></div></details>
+</section>
+
+<section><h2>What's underneath</h2><p class="sub">Two paths share one model. The live path answers riders and keeps nothing. The archive path stores every position, so each number on this page can be reproduced.</p>
+  <figure class="flow">
+    <div class="lane"><b>Live</b><span>Metro's GPS feed</span><i></i><span>Match buses to trips</span><i></i><span>Predict, or call it a ghost</span><i></i><span class="end">This site and phone alerts</span></div>
+    <div class="lane"><b>Archive</b><span>A copy every 30 s</span><i></i><span>GhostDB, written in C++</span><i></i><span>Train and test the model</span><i></i><span class="end">The model the live path uses</span></div>
+  </figure>
+</section>
+
+<section id="database"><h2>A database written for this, from scratch</h2><p class="sub" id="dbsub"></p>
+  <p class="sub">It's running inside this site. Try it on <span id="arch">the archived positions</span>:</p>
+  <div class="examples" id="examples"></div>
+  <textarea id="sql" spellcheck="false" aria-label="Query"></textarea><button class="btn primary" id="run" type="button">Run query</button><div id="qout" aria-live="polite"></div>
+</section>
+
+<section><h2>What it can't do yet</h2>
+  <ul class="limits"><li>A bus with broken GPS looks the same as a bus that isn't there.</li><li>It misses most ghosts on purpose. Telling you a real bus isn't coming would make you miss it, so it speaks up only when it is fairly sure.</li><li>The accuracy above comes from one full day of testing. Longer live scores are being collected every 3 hours on the <a href="/health">status page</a>.</li><li>It covers King County Metro only.</li></ul>
+</section>
+<footer><p>Built by Pravanram Vijayabarath. <a href="https://github.com/TheRealDeal53/ghost-bus">Source code</a> · <a href="https://github.com/TheRealDeal53/ghost-bus/blob/main/docs/RESULTS.md">Every number and how it was measured</a> · <a href="/health">Live status</a><br>Not affiliated with King County Metro.</p></footer>
+</div>
+<script src="/about.js" defer></script>
+</body></html>

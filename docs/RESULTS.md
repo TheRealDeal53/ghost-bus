@@ -11,7 +11,7 @@
 | Ghost trips (batch study) | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 139,103 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 60 pytest; 9,289 search checks; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 85 pytest (four in a real browser); 9,289 search checks; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
 
 ## How each number was measured
 
@@ -142,7 +142,7 @@ stayed quiet 92 % of the time.
 
 Same test as the arrival model, split by route. 100 routes had at least 15 buses to score: Ghost Bus was measurably better than the official
 feed on 80, measurably worse on none, and 20 show no proven difference (the D Line, for one). Each route has
-[a page to share](https://ghost-bus-one.vercel.app/?view=accuracy&route=44).
+[a page to share](https://ghost-bus-one.vercel.app/about?route=44).
 
 ## On the live site — `scripts/monitor.py` → the `metrics` branch
 

@@ -4,41 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ghost Bus: is your bus actually coming?</title>
-<meta name="description" content="Live Seattle-area bus arrivals, checked against GPS. See which buses are really on their way, when they will arrive, and which are ghosts.">
+<meta name="description" content="Pick your bus and stop. Ghost Bus checks it against live GPS and tells you if it is really coming, and when to be there. Seattle and King County.">
 <meta property="og:title" content="Ghost Bus: is your bus actually coming?">
-<meta property="og:description" content="Live King County Metro arrivals checked against GPS, with calibrated arrival ranges and ghost-bus detection.">
-<meta name="theme-color" content="#f5f3ef" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/app.webmanifest"><link rel="stylesheet" href="/vendor/maplibre-gl.css"><link rel="stylesheet" href="/style.css">
+<meta property="og:description" content="Pick your bus and stop. Ghost Bus checks it against live GPS and tells you if it is really coming, and when to be there.">
+<meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/app.webmanifest"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/app.css">
 </head>
-<body class="app">
-<div id="map" role="region" aria-label="Map of live buses and stops"></div>
-
-<div id="top">
+<body class="home">
+<header id="bar">
+  <a class="brand" href="/" id="home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 23V12a7 7 0 0 1 14 0v11l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z" fill="var(--bg)"/><circle cx="13.5" cy="13" r="1.6" fill="currentColor"/><circle cx="18.5" cy="13" r="1.6" fill="currentColor"/></svg>Ghost Bus</a>
+  <a class="quiet" href="/about">How it works</a>
+</header>
+<main id="main" tabindex="-1">
+  <p class="err" id="feed" role="status" hidden></p>
+  <h1 id="hello">Is your bus actually coming?</h1>
+  <p id="sub">Other apps can show buses that never arrive. We check yours against live GPS.</p>
   <form id="find" role="search" autocomplete="off">
-    <button class="icon" id="back" type="button" aria-label="Ghost Bus home"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 23V12a7 7 0 0 1 14 0v11l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z" fill="var(--surface)"/><circle cx="13.5" cy="13" r="1.6" fill="currentColor"/><circle cx="18.5" cy="13" r="1.6" fill="currentColor"/></svg><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="icon" id="back" type="button" aria-label="Back"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <svg class="ic glass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
     <button id="chip" type="button" hidden></button>
-    <input id="q" type="text" placeholder="Bus and stop, like 7 3rd &amp; Pike" aria-label="Search for a bus, a stop, or both" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
-    <button class="icon" id="clear" type="button" aria-label="Clear search" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <input id="q" type="text" placeholder="Your bus and stop, like 44 UW" aria-label="Your bus, your stop, or both" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <button class="icon" id="clear" type="button" aria-label="Start over" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </form>
-  <nav id="chips" aria-label="Views">
-    <button data-view="commute"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></svg>My commute</button>
-    <button data-view="near"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.2"/></svg>Near me</button>
-    <button data-view="ghosts"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V11a6 6 0 0 1 12 0v9l-2-1.7L14 20l-2-1.7L10 20l-2-1.7z"/></svg>Ghosts <b id="n-ghosts"></b></button>
-    <button data-view="late"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>Running late <b id="n-late"></b></button>
-    <button data-view="accuracy"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>Accuracy</button>
-    <button data-view="database"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7" ry="2.8"/><path d="M5 6.5v11c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-11M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/></svg>Database</button>
-  </nav>
-</div>
-
-<main id="panel">
-  <button id="grab" type="button" aria-label="Expand or collapse the panel"><span></span></button>
-  <div id="scroll" tabindex="-1">
-    <p class="note" id="note" role="status"></p>
-    <div id="results" role="listbox" aria-label="Matches" hidden></div>
-    <div id="view"></div>
-  </div>
+  <p class="note" id="note" role="status"></p>
+  <div id="results" role="listbox" aria-label="Matches" hidden></div>
+  <div id="view"></div>
+  <div id="mapbox" hidden><div id="map" role="region" aria-label="Map of your bus and stop"></div></div>
+  <div id="more"></div>
 </main>
 <p class="sr" id="say" aria-live="polite"></p>
-<script src="/vendor/maplibre-gl.js" defer></script><script src="/search.js" defer></script><script src="/commute.js" defer></script><script src="/app.js" defer></script>
+<script src="/verdict.js" defer></script><script src="/search.js" defer></script><script src="/commute.js" defer></script><script src="/map.js" defer></script><script src="/app.js" defer></script>
 </body>
 </html>

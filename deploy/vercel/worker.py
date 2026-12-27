@@ -21,6 +21,7 @@ from vercel.queue import Message, send, subscribe
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "api"))
 import _commute as cw  # noqa: E402
+from _obs import log  # noqa: E402
 
 TOPIC, TZ = "commutes", ZoneInfo("America/Los_Angeles")
 SITE = f"https://{os.environ.get('VERCEL_PROJECT_PRODUCTION_URL', 'ghost-bus-one.vercel.app')}"
@@ -41,7 +42,7 @@ def count(kind: str) -> None:
         n = c.get(k) or {}
         c.set(k, {**n, kind: n.get(kind, 0) + 1}, {"ttl": 8 * 86400})
     except Exception as e:
-        print("count failed:", type(e).__name__)
+        log("warning", "count_failed", error=type(e).__name__)
 
 
 def forget(name: str) -> None:
@@ -76,6 +77,7 @@ def look(m: dict, now: float, fetch=fetch, push=cw.push, count=count, forget=for
         title, text = cw.message(d["state"], d, clock)
         r = push(c["sub"], title, text, f"/?{urllib.parse.urlencode({'route': c['route'], 'stop': c['stop_id']})}", f"{m['name'][-24:]}")
         count(d["state"] if r == "sent" else r)
+        log("info" if r in ("sent", "gone") else "error", "alert", kind=d["state"], result=r, route=c["route"])
         if r == "gone":
             forget(m["name"])  # alerts were turned off in the browser
             return None

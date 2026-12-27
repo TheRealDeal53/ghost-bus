@@ -31,6 +31,7 @@ import sys
 import tarfile
 import threading
 import time
+import traceback
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -46,6 +47,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the vendored modules next to this file
 import _commute as cw  # noqa: E402
 import _nowcast as nc  # noqa: E402
+import _obs as obs  # noqa: E402
 from _schedpack import Pack  # noqa: E402
 from _trees import predict  # noqa: E402
 
@@ -53,6 +55,7 @@ VP_URL = os.environ.get("VP_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-
 TU_URL = os.environ.get("TU_URL", "https://s3.amazonaws.com/kcm-alerts-realtime-prod/tripupdates.pb")
 FEED_TTL_S = float(os.environ.get("FEED_TTL_S", 20))
 SERVE_WHILE_REFRESHING_S = 45  # others are answered from the last snapshot up to this old while one request fetches a new one
+SLOW_REQUEST_S = 3      # requests slower than this are logged
 SLOW_REFRESH_MS = 5000   # health reports trouble above this
 STALE_FEED_S = 90       # shown as stale
 UNUSABLE_FEED_S = 600   # an outage longer than this returns 503 instead of old data
@@ -82,6 +85,7 @@ def _load_model():
 
 
 MODEL = _load_model()
+ARCHIVE = ROOT / "data" / "ghostdb.tar"  # past positions for /api/query; not in git, so a copy built from a clone has none
 app = FastAPI(title="Ghost Bus Live")
 
 # ---------------------------------------------------------------- metrics (Prometheus text format)
@@ -101,14 +105,20 @@ def inc(name: str, v: float = 1, **labels):
 @app.middleware("http")
 async def observe(request: Request, call_next):
     t = time.perf_counter()
-    code = 500
+    code, rid = 500, (request.headers.get("x-vercel-id") or uuid.uuid4().hex)[-24:]
     if os.environ.get("VERCEL"):
         from vercel.headers import set_headers
         set_headers(request.headers)  # carries this deployment's own short-lived identity to the platform's APIs
     try:
         r = await call_next(request)
         code = r.status_code
+        r.headers["X-Request-Id"] = rid
         return r
+    except Exception as e:  # a bug: the rider gets a plain message and an id, the log gets the rest
+        path = getattr(request.scope.get("route"), "path", "other")
+        obs.log("error", "unhandled", request=rid, path=path, error=type(e).__name__, message=str(e)[:300], where=obs.where(e),
+                group=ERRORS.add("server", f"{type(e).__name__} in {path}", obs.where(e)), trace=traceback.format_exc()[-3000:])
+        return JSONResponse({"detail": "Something went wrong on our side. Try again in a moment.", "request": rid}, 500, headers={"Cache-Control": "no-store", "X-Request-Id": rid})
     finally:
         dt = time.perf_counter() - t
         route = request.scope.get("route")
@@ -118,6 +128,8 @@ async def observe(request: Request, call_next):
             h = _hist.setdefault(path, [0] * (len(BUCKETS) + 1) + [0.0])
             h[next((i for i, b in enumerate(BUCKETS) if dt <= b), len(BUCKETS))] += 1
             h[-1] += dt
+        if code >= 500 or dt > SLOW_REQUEST_S:
+            obs.log("error" if code >= 500 else "warning", "request", request=rid, path=path, status=code, ms=round(dt * 1000))
 
 
 def cached(payload, s_maxage: int = 20) -> JSONResponse:
@@ -157,6 +169,9 @@ def _cache():
     return get_cache(namespace="ghostbus")
 
 
+ERRORS = obs.Errors(cache=lambda: _cache())
+
+
 def remember(now: int, on: dict) -> None:
     """Note the trips that have a bus, and swap notes with the other serverless instances every few minutes."""
     for (trip, day), v in on.items():
@@ -178,6 +193,7 @@ def remember(now: int, on: dict) -> None:
         _shared["ok"] = bool(c)
     except Exception as e:  # a missing memory makes the ghost list longer, never the site unavailable
         inc("ghostbus_shared_memory_errors_total", reason=type(e).__name__)
+        obs.log("warning", "shared_memory_failed", error=type(e).__name__)
 
 
 def trip_status(u: dict, s, b_on, now: int, veh: dict, active: dict, start: int | None, end: int | None) -> str:
@@ -263,6 +279,7 @@ def _refresh_or_keep() -> None:
         _feed = _refresh()
     except Exception as e:
         inc("ghostbus_feed_fallback_total", reason=type(e).__name__)
+        obs.log("warning", "feed_refresh_failed", error=type(e).__name__, message=str(e)[:200], last_good_age_s=round(time.time() - _feed["feed_ts"]) if "trips" in _feed else None)
         if "trips" not in _feed or time.time() - _feed["feed_ts"] > UNUSABLE_FEED_S:
             raise HTTPException(503, "The agency's live feed is unavailable right now.", headers={"Retry-After": "30"})
         _feed["at"] = time.time() - FEED_TTL_S + 5  # retry in 5 s
@@ -594,6 +611,8 @@ class WatchBody(BaseModel):
 
 
 def schedules():
+    if not os.environ.get("VERCEL"):
+        raise HTTPException(501, "Phone alerts work only on ghost-bus-one.vercel.app. This copy of the site has no scheduler.")
     import vercel.schedules.sync as vs
     return vs
 
@@ -627,6 +646,7 @@ def commute_watch(body: WatchBody):
                            payload={"stop_id": body.stop_id, "route": route, "at": body.at, "sub": sub})
     except vs.SchedulesError as e:
         inc("ghostbus_watch_errors_total", reason=type(e).__name__)
+        obs.log("error", "alert_not_saved", error=type(e).__name__, group=ERRORS.add("server", f"{type(e).__name__} saving an alert", obs.where(e)))
         raise HTTPException(503, "Alerts cannot be saved right now. Try again in a few minutes.")
     return JSONResponse({"id": name}, headers={"Cache-Control": "no-store"})
 
@@ -677,7 +697,7 @@ def health():
     except HTTPException as e:
         checks["feed"] = {"ok": False, "error": e.detail}
     try:
-        checks["engine"] = {"ok": db().stats()["segments"] > 0}
+        checks["engine"] = {"ok": db().stats()["segments"] > 0} if ARCHIVE.exists() or os.environ.get("VERCEL") else {"ok": True, "archive": "none in this copy"}
     except Exception as e:
         checks["engine"] = {"ok": False, "error": str(e)}
     ok = all(c["ok"] for c in checks.values())
@@ -691,6 +711,30 @@ def health():
             "instance": {"id": INSTANCE, "uptime_s": round(time.time() - STARTED), "requests": reqs, "totals": tot},
             "version": os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7] or os.environ.get("VERCEL_DEPLOYMENT_ID", "local")}
     return JSONResponse(body, 200 if ok else 503, headers={"Cache-Control": "no-store"})
+
+
+class ClientError(BaseModel):
+    message: str = Field(max_length=300)
+    where: str = Field("", max_length=80)
+
+
+_told: list[float] = []  # when browsers reported errors to this instance
+
+
+@app.post("/api/client-error", status_code=204)
+def client_error(body: ClientError):
+    """A script error on a rider's device. At most 30 a minute per instance are kept, so nobody can fill the log."""
+    now = time.time()
+    _told[:] = [t for t in _told if now - t < 60]
+    if len(_told) < 30:
+        _told.append(now)
+        obs.log("error", "browser", message=body.message, where=body.where, group=ERRORS.add("browser", body.message, body.where))
+
+
+@app.get("/api/errors")
+def errors():
+    """What broke today and yesterday (UTC), grouped. .github/workflows/watch.yml fails when something new shows up here."""
+    return JSONResponse({"days": ERRORS.report()}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/metrics")
@@ -737,12 +781,14 @@ def db():
     global _db
     with _db_lock:
         if _db is None:
+            if not ARCHIVE.exists():
+                raise HTTPException(501, "This copy of the site was built without the archive of past bus positions.")
             os.environ.setdefault("GHOSTDB_LIB", str(ROOT / "engine" / "libghostdb.so"))
             from _ghostdb import GhostDB  # after GHOSTDB_LIB is set
             tmp = Path(os.environ.get("GHOSTDB_TMP", "/tmp")) / f"ghostdb-{os.getpid()}"
             if not (tmp / "ghostdb").exists():
                 part = tmp.with_suffix(".part")  # unpack aside, then rename: never open a half-written snapshot
-                with tarfile.open(ROOT / "data" / "ghostdb.tar") as tf:
+                with tarfile.open(ARCHIVE) as tf:
                     tf.extractall(part, filter="data")
                 part.rename(tmp)
             _db = GhostDB(str(tmp / "ghostdb"))

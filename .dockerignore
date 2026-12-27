@@ -1,5 +1,13 @@
 .venv
-data
+data/*
+!data/models
+!data/ghostdb
+!data/eval
+data/eval/*
+!data/eval/*.json
+deploy/vercel/data
+deploy/vercel/engine
+deploy/vercel/.vercel
 engine/build*
 bench/positions.csv
 bench/gdb

@@ -1,0 +1,9 @@
+# https://render.com/docs/blueprint-spec : the "Deploy to Render" button in docs/DEPLOY.md reads this.
+services:
+  - type: web
+    name: ghost-bus
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    healthCheckPath: /

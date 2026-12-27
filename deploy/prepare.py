@@ -29,7 +29,7 @@ for d in ("data", "api", "public"):
 
 for f in ("schedpack.npz", "nowcast.npz"):
     shutil.copy(MODELS / f, OUT / "data" / f)
-for f in ("nowcast.py", "schedpack.py", "trees.py", "commute.py"):
+for f in ("nowcast.py", "schedpack.py", "trees.py", "commute.py", "obs.py"):
     shutil.copy(ROOT / "python" / "ghostbus" / f, OUT / "api" / f"_{f}")
 z = np.load(MODELS / "schedpack.npz")
 meta = json.loads(z["meta"].tobytes().decode())

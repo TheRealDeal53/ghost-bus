@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>System health · Ghost Bus</title>
+<title>Live status · Ghost Bus</title>
 <meta name="description" content="Live health of Ghost Bus: feed freshness, latency, prediction accuracy over time, and what happened when it was broken on purpose.">
 <link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
 </head>
@@ -10,9 +10,9 @@
 <div class="wrap">
 <header>
   <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 23V12a7 7 0 0 1 14 0v11l-2.3-2-2.4 2-2.3-2-2.3 2-2.4-2z" fill="var(--bg)"/><circle cx="13.5" cy="13" r="1.6" fill="currentColor"/><circle cx="18.5" cy="13" r="1.6" fill="currentColor"/></svg>Ghost Bus</a>
-  <nav><span class="pill" id="state"><span class="dot"></span><span>checking…</span></span><a href="/">Map</a><a href="/health" aria-current="page">System health</a><a href="https://github.com/TheRealDeal53/ghost-bus">Source</a></nav>
+  <nav><span class="pill" id="state"><span class="dot"></span><span>checking…</span></span><a href="/about">How it works</a><a href="https://github.com/TheRealDeal53/ghost-bus">Source code</a><a href="/">Check my bus</a></nav>
 </header>
-<div class="intro"><h1>System health</h1><p>What the live system is doing now, how accurate it has been, and how it behaves when things break.</p></div>
+<div class="intro"><h1>Live status</h1><p>What the live system is doing now, how accurate it has been, and how it behaves when things break.</p></div>
 
 <div class="stats" id="now"></div>
 
@@ -32,6 +32,7 @@
 <section class="block"><h2>Load</h2><p class="sub" id="loadsub"></p><div class="card scroll" id="load"></div></section>
 <section class="block"><h2>Database</h2><p class="sub" id="dbsub"></p><div class="card scroll" id="dbq"></div></section>
 <section class="block"><h2>Broken on purpose</h2><p class="sub">Each fault is injected by a script in the repository, and the outcome is checked automatically.</p><div class="card scroll" id="chaos"></div></section>
+<section class="block"><h2>Errors</h2><p class="sub">Crashes on the server and on riders' devices, grouped and counted. Every 30 minutes a separate job checks this list and the site, and raises an alarm if anything is wrong.</p><div class="card scroll" id="errs"></div></section>
 <section class="block"><h2>This server instance</h2><p class="sub">The site runs on short-lived serverless instances; these counters belong to the one that answered you. The same data is at <a href="/api/metrics">/api/metrics</a> in Prometheus format.</p><div class="card scroll" id="inst"></div></section>
 <footer><p>Built by Pravanram Vijayabarath · <a href="https://github.com/TheRealDeal53/ghost-bus">source code</a></p></footer>
 </div>

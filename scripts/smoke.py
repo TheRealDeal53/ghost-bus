@@ -38,7 +38,7 @@ def get(path):
     return json.loads(b, parse_constant=finite) if code == 200 else {}
 
 
-for p in ("/", "/health", "/app.js", "/search.js", "/commute.js", "/sw.js", "/icon-192.png", "/style.css", "/stops.json", "/routes.json", "/app.webmanifest", "/vendor/maplibre-gl.js"):
+for p in ("/", "/health", "/app.js", "/search.js", "/commute.js", "/sw.js", "/icon-192.png", "/style.css", "/app.css", "/verdict.js", "/map.js", "/about", "/about.js", "/about.css", "/stops.json", "/routes.json", "/app.webmanifest", "/vendor/maplibre-gl.js"):
     check(p, call(p)[0] == 200)
 s = get("/api/summary")
 check("feed is fresh", s.get("feed_age_s", 1e9) < 180, s.get("feed_age_s"))
@@ -53,6 +53,7 @@ c = get(f"/api/commute/check?stop_id=575&route=7&at={times['weekday'][30]}") if 
 check("commute check", c.get("state") in ("waiting", "passed", "on_time", "late", "early", "missing", "canceled", "not_left", "no_service"), c.get("state"))
 code, _ = call("/api/commute/watch", {"stop_id": "575", "route": "7", "at": "08:00", "days": [1], "subscription": {"endpoint": "https://example.com/", "p256dh": "x", "auth": "x", "vapid": "x"}})
 check("alerts go only to real push services", code == 400, code)
+check("errors are listed", "days" in get("/api/errors"))
 check("the alert worker is private", all(call(p, {})[0] in (404, 405) for p in ("/worker", "/worker.py", "/_py_subscribers/worker", "/api/worker")))
 check("no source on the web", all(call(p)[0] == 404 for p in ("/worker.py", "/pyproject.toml", "/api/_commute.py")))
 h = get("/api/health")

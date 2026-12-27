@@ -5,6 +5,7 @@
 * **Ghost precision rests on 42 flagged trips** (15 on the held-out day), and a bus with a dead GPS unit counts as a ghost.
 * **Alerts need the push services of Apple, Google or Mozilla**, and on iPhone the site must first be added to the Home Screen. The alert job
   may start up to 15 min late on the free plan, so it is scheduled 35 min before the bus.
+* **The one-container version has no phone alerts** (they use Vercel's scheduler), and the Render button has not been tried on Render itself.
 * **No real riders have been measured yet.** Alert accuracy comes from imaginary commuters.
 * **Archive coverage.** About 14 hours of feed on Dec 1–2 (with gaps while the laptop slept) plus
   Dec 14 onward. Ghost trips are reported over fully observed trips only, not as a per-day rate.

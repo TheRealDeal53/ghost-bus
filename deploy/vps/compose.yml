@@ -1,0 +1,18 @@
+# One small Linux server, HTTPS included. See docs/DEPLOY.md.
+#   DOMAIN=bus.example.com docker compose -f deploy/vps/compose.yml up -d --build
+services:
+  site:
+    build: {context: ../.., dockerfile: deploy/Dockerfile}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 700m
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+  web:
+    image: caddy:2-alpine      # gets and renews the certificate by itself
+    restart: unless-stopped
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    environment: {DOMAIN: "${DOMAIN:-localhost}"}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certs:/data"]
+    depends_on: [site]
+volumes: {certs: {}}

@@ -19,7 +19,7 @@ agent = ["mcp", "langgraph", "anthropic", "httpx"]                      # MCP se
 analytics = ["duckdb", "geopandas", "shapely", "pyspark"]               # lake, PostGIS cross-checks, Spark
 rpc = ["grpcio", "grpcio-tools"]
 all = ["ghostbus[vision,ml,agent,analytics,rpc]"]
-dev = ["pytest", "ghostbus[all]"]
+dev = ["pytest", "httpx", "playwright", "ghostbus[all]"]
 
 [project.scripts]
 ghostbus = "ghostbus.cli:main"

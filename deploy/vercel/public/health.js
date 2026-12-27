@@ -46,6 +46,12 @@ async function live() {
       ["Times the last good data was used instead", fmt(n.ghostbus_feed_fallback_total ?? 0)], ["Repeated GPS reports", rep ? `${fmt(100 * n.ghostbus_position_duplicates_total / rep, 1)}% of ${fmt(rep)}` : "–"], ["Arrivals predicted", fmt(n.ghostbus_predictions_total ?? 0)]]);
   } catch { $("state").innerHTML = '<span class="dot stale"></span><span>Not responding</span>'; }
 }
+async function errors() {
+  try {
+    const d = (await (await fetch("/api/errors")).json()).days, rows = Object.values(d).flatMap((x) => x.server).sort((a, b) => b.last - a.last), n = Object.values(d).reduce((a, x) => a + x.browser, 0);
+    $("errs").innerHTML = (rows.length ? table(["What", "Where", "Times", "Last"], rows.map((r) => [esc(r.kind), esc(r.where), fmt(r.n), when(r.last)])) : '<p class="empty">No server errors today or yesterday.</p>') + `<p class="empty">${n ? `${fmt(n)} on riders' devices.` : "None on riders' devices."}</p>`;
+  } catch { $("errs").innerHTML = '<p class="empty">Could not load the list.</p>'; }
+}
 async function history() {
   let rows = [], W = null; try { const r = await fetch("/api/commute/stats"), d = await r.json(); if (d.watched != null) W = d; } catch { /* shown as – */ }
   try { const r = await fetch(HISTORY); if (r.ok) rows = (await r.text()).trim().split("\n").map((l) => JSON.parse(l)); } catch { /* shown as no measurements */ }
@@ -85,4 +91,4 @@ async function measured() {
       ["Agency sends NaN or 0,0 coordinates, or an older file", "ignored"]].map(([a, b]) => [esc(a), `<span style="white-space:normal">${esc(b)}</span>`]));
   } catch { $("hor").innerHTML = '<p class="err">Could not load the results. Reload the page to try again.</p>'; }
 }
-live(); history(); measured(); setInterval(() => { if (!document.hidden) live(); }, 15000);
+live(); errors(); history(); measured(); setInterval(() => { if (!document.hidden) live(); }, 15000);

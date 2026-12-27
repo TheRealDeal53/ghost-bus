@@ -1,0 +1,6 @@
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy site:8000 {
+		lb_try_duration 10s   # a restart of the site shows as a short wait, not an error
+	}
+}

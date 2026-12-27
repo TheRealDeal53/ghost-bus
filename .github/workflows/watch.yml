@@ -1,0 +1,14 @@
+name: Uptime and errors
+# Every 30 minutes: is the site up, and did anything new break? A failed run is the alarm; GitHub emails whoever set the schedule.
+on:
+  schedule: [{cron: "11,41 * * * *"}]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: watch, cancel-in-progress: true}
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 scripts/watch.py https://ghost-bus-one.vercel.app
