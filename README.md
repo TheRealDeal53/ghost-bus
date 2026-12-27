@@ -4,9 +4,10 @@
 
 [![CI](https://github.com/TheRealDeal53/ghost-bus/actions/workflows/ci.yml/badge.svg)](https://github.com/TheRealDeal53/ghost-bus/actions/workflows/ci.yml)
 
-**Live: [ghost-bus-one.vercel.app](https://ghost-bus-one.vercel.app)**: arrival times predicted by this project's own
-model with a likely range next to the official time, a street map of the fleet, likely ghost trips right now, and a
-console that runs GhostQL with the C++ engine inside the serverless function.
+**Live: [ghost-bus-one.vercel.app](https://ghost-bus-one.vercel.app)**. A full-screen live map with one search box. Type
+"7 3rd and pike" and get one answer: how many minutes, the likely range, when to be at the stop, whether a bus that apps
+still show is probably a ghost, and the bus itself coming toward you on the map. Tap any stop or bus for the same. Ghosts,
+late buses, accuracy, and a console that runs GhostQL with the C++ engine inside the serverless function are one tap away.
 [System health](https://ghost-bus-one.vercel.app/health) shows how accurate the live predictions have been.
 
 Transit apps show arrival times from the agency's real-time feed, and some of those buses never
@@ -41,7 +42,7 @@ learns where the official arrival estimates go wrong, and explains each delay to
 | Claim | Number | Evidence |
 |---|---|---|
 | Storage vs indexed PostgreSQL | **4.1 GB → 0.28 GB** for 30 M positions (14.8× smaller; 9.2× smaller than CSV) | `bench/results.json` |
-| Query latency vs indexed PostgreSQL 15 | **21× geometric-mean p95** over 7 queries, identical results; 803 ms → 2.6 ms p95 on distinct buses per route | `bench/results.json` |
+| Query latency vs indexed PostgreSQL 15 | **62× geometric-mean p95** over 7 queries (95 % CI 57–64), identical results; 36× without the query answered from stored block sums; 6.2× vs DuckDB | `bench/results.json` |
 | Arrival error vs the official feed | **1.81 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.9–14.7), on 5,025 trips of a day 12 days after training | `data/eval/nowcast_metrics.json` |
 | Predicted ranges | 79.3 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
 | Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
@@ -49,7 +50,7 @@ learns where the official arrival estimates go wrong, and explains each delay to
 | Ghost trips | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 66,406 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 29 pytest; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 139,103 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 32 pytest; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
 
 ## Demo in five minutes
 
@@ -89,39 +90,50 @@ ghostbus agent -v "When is the next bus at 3rd Ave & Pike St, and is it actually
 Every number comes from a script in this repo; the file each one writes is listed. Hardware: Apple M4
 laptop, 10 cores (Linux numbers: the same machine's Docker VM, 6 cores).
 
-### GhostDB vs PostgreSQL 15 — `bench/compare.py` → `bench/results.json`
+### GhostDB vs PostgreSQL 15 and DuckDB — `bench/compare.py` → `bench/results.json`
 
 30 M rows: 540,882 real King County Metro positions (Dec 1–2, 2026) replayed with time shifts to
-70 days. The same CSV is loaded into both. PostgreSQL gets `(route, ts)` and `(ts)` B-tree indexes,
-`VACUUM ANALYZE`, 8 parallel workers and whichever JIT setting is faster. Each query's result is
-checked identical in both engines before timing; 30 timed runs after a warm-up, through each engine's
-Python client.
+70 days. The same CSV is loaded into all three. PostgreSQL gets `(route, ts)` and `(ts)` B-tree indexes plus
+covering indexes, `VACUUM ANALYZE`, 8 parallel workers and whichever JIT setting is faster per query. Every
+query must return the same answer everywhere before anything is timed. Then 200 rounds, each running every
+(query, system) pair once in a fresh random order, through each system's Python client; intervals resample whole rounds.
 
-| Query | GhostDB p50 ms | PostgreSQL p50 ms | GhostDB p95 ms | PostgreSQL p95 ms | p95 speedup | Blocks skipped |
-|---|---|---|---|---|---|---|
-| late positions per route, last 2 h | 1.62 | 35.14 | 3.05 | 298.21 | 97.8× | 7228/7261 |
-| one route, last 24 h: avg/max delay | 1.31 | 6.56 | 22.43 | 25.25 | 1.1× | 7259/7261 |
-| worst routes by avg delay, all data | 283.32 | 1932.68 | 417.51 | 2959.73 | 7.1× | 0/7261 |
-| buses >= 10 min late, last 15 min | 1.79 | 2.25 | 2.74 | 3.78 | 1.4× | 7259/7261 |
-| hourly delay profile, one route, all data | 15.97 | 393.42 | 94.81 | 3547.7 | 37.4× | 7061/7261 |
-| distinct buses per route, last 24 h | 1.94 | 728.68 | 2.62 | 803.08 | 306.6× | 7146/7261 |
-| count late positions, all data | 5.17 | 546.1 | 7.1 | 1035.41 | 145.7× | 12/7261 |
+| Query | GhostDB p50 ms | PostgreSQL p50 | DuckDB p50 | GhostDB p95 ms | PostgreSQL p95 | DuckDB p95 | p95 vs PostgreSQL | Blocks skipped |
+|---|---|---|---|---|---|---|---|---|
+| late positions per route, last 2 h | 0.27 | 7.29 | 1.49 | 0.40 | 7.89 | 2.09 | 19.8× | 7228/7261 |
+| one route, last 24 h: avg/max delay | 0.09 | 0.95 | 1.08 | 0.14 | 1.11 | 1.58 | 7.6× | 7259/7261 |
+| worst routes by avg delay, all data | 0.60 | 923.39 | 16.65 | 0.91 | 1,307.84 | 20.54 | 1,445.1× | 0/7261 |
+| buses >= 10 min late, last 15 min | 0.17 | 0.74 | 1.16 | 0.26 | 0.88 | 1.83 | 3.5× | 7259/7261 |
+| hourly delay profile, one route, all data | 1.40 | 66.45 | 13.52 | 1.79 | 76.28 | 17.06 | 42.5× | 7061/7261 |
+| distinct buses per route, last 24 h | 0.76 | 666.57 | 2.73 | 1.01 | 755.18 | 3.81 | 747.7× | 7146/7261 |
+| count late positions, all data | 4.66 | 670.68 | 4.70 | 6.41 | 905.77 | 6.45 | 141.3× | 12/7261 |
 
-Geometric-mean speedup **19.1× (p50), 21.0× (p95)**. The laptop was shared with other running
-projects, so variance between runs is large: three runs gave geometric-mean p95 speedups of 27.1×,
-21.0× and 26.4×. The table is the most conservative run; all three are in the results file. Small,
-recent, index-friendly queries are a tie (the zone maps and a B-tree both find a few blocks);
-full-history aggregates and `COUNT(DISTINCT)` are where the columnar layout wins.
+Geometric mean over the seven queries, with 95 % intervals:
 
-These timings are from Dec 14. `bench/compare.py` has since been rewritten (random order, 200 rounds, bootstrap
-intervals, an A/A noise check, covering indexes for PostgreSQL, DuckDB added); its 30 M-row run is still to do.
+| | p50 | p95 |
+|---|---|---|
+| vs PostgreSQL 15 | **73×** (72–74) | **62×** (57–64) |
+| vs DuckDB 2.0 | **6.4×** (6.3–6.5) | **6.2×** (5.7–6.6) |
+
+How to read it:
+
+* **One query is special.** "Worst routes, all data" decodes no sealed block: each one stores its columns' sums, and a block
+  holds one route, so the answer comes from 7261 block headers. PostgreSQL would need a materialized view for that.
+  Without this query the p95 geometric mean against PostgreSQL is **36.4×**.
+* **A plain full scan is a tie with DuckDB** (the last row): both decode and filter 30 M integers at the same speed.
+* **The machine was quiet enough to believe it:** GhostDB timed against itself under a second name came out at
+  0.995 (0.98–1.01).
+
+The Dec 14 version of this table said 21×. The engine changed since (block sums, grouping by runs of equal keys, time
+pruning over flat arrays, results handed to Python a column at a time), and so did the method, so the two are not comparable.
 
 **Storage:** 9.3 bytes/row: 0.28 GB versus 4.13 GB for PostgreSQL with its indexes (14.8×), 10.8×
-smaller than the PostgreSQL heap, 9.2× smaller than the CSV. Load: 27 s versus 50 s COPY + 200 s indexing.
+smaller than the PostgreSQL heap, 9.2× smaller than the CSV. Load: 26 s versus 29 s COPY + 50 s
+indexing. DuckDB loads faster (6 s) and takes 0.70 GB, 2.5× GhostDB's size.
 
 ### Where the time goes — `docker/profile.sh` (Linux, perf + bpftrace) → `data/profile/`
 
-perf (on-CPU sampling) over the engine benchmark queries: 35 % in hash aggregation (`AggTable::group`
+Measured before the Dec 26 engine changes, which it motivated. perf (on-CPU sampling) over the engine benchmark queries: 35 % in hash aggregation (`AggTable::group`
 + `update_agg`), 16 % decoding integer columns, 7 % decoding Gorilla floats, 10 % in malloc/free. An
 eBPF probe on `sched_switch` measures what sampling cannot see, time spent off the CPU: workers were
 blocked only **3.9 %** of the time, and 95 % of context switches were preemptions of runnable threads.
@@ -368,7 +380,7 @@ ms, `delay` in seconds (durations such as `5m` are accepted). Filters are conjun
 * **Archive coverage.** About 14 hours of feed on Dec 1–2 (with gaps while the laptop slept) plus
   Dec 14 onward. Ghost trips are reported over fully observed trips only, not as a per-day rate.
 * **Benchmark scale** comes from time-shifting real traces, so ids repeat across copies; timings were
-  taken on a shared laptop (see the variance note above).
+  taken on a laptop in use, not a dedicated server; the A/A check above bounds the noise.
 * **Camera incidents** so far are all congestion, and none occurred on the held-out day, so the
   incident-specific accuracy claim from the earlier short evaluation has been withdrawn.
 * **AVX2** kernels are compiled and tested only where x86 hardware is available; measured numbers are NEON.

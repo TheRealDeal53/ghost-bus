@@ -1,0 +1,2 @@
+{"name": "Ghost Bus", "short_name": "Ghost Bus", "description": "Is your bus actually coming?", "start_url": "/", "display": "standalone",
+ "background_color": "#f5f3ef", "theme_color": "#f5f3ef", "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]}

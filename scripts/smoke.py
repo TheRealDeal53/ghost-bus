@@ -38,13 +38,15 @@ def get(path):
     return json.loads(b, parse_constant=finite) if code == 200 else {}
 
 
-for p in ("/", "/health", "/app.js", "/style.css", "/stops.json", "/vendor/maplibre-gl.js"):
+for p in ("/", "/health", "/app.js", "/style.css", "/stops.json", "/routes.json", "/app.webmanifest", "/vendor/maplibre-gl.js"):
     check(p, call(p)[0] == 200)
 s = get("/api/summary")
 check("feed is fresh", s.get("feed_age_s", 1e9) < 180, s.get("feed_age_s"))
 v = get("/api/vehicles").get("vehicles", [])
 night = 1 <= time.gmtime(time.time() - 8 * 3600).tm_hour < 5
 check("buses on the map", len(v) > (0 if night else 50), len(v))
+one = get("/api/arrivals?stop_id=575&route=7&horizon_min=120")
+check("one bus at one stop", one.get("route") == "7" and all(a["route"] == "7" for a in one["arrivals"]) and (one["arrivals"] or one["scheduled"]), len(one.get("arrivals", [])))
 h = get("/api/health")
 check("every health check", h.get("ok") is True, h.get("checks"))
 p = get("/api/predictions").get("predictions", [])

@@ -61,7 +61,8 @@ geo = json.load(open(EVAL / "geomatch.json"))
 now = json.load(open(EVAL / "nowcast_metrics.json"))
 results = {
     "benchmark": {"rows": bench["rows"], "geomean_p95_speedup": bench["geomean_p95_speedup"],
-                  "geomean_ci": bench.get("geomean_p95_speedup_ci"), "geomean_p50_speedup": bench.get("geomean_speedup"),
+                  "geomean_ci": bench.get("geomean_p95_speedup_ci"), "geomean_p50_speedup": bench.get("geomean_speedup"), "geomean_p95_vs_duckdb": bench.get("geomean_p95_speedup_vs_duckdb"),
+                  "geomean_p95_without_block_sums": round(float(np.exp(np.mean([np.log(q["postgres_p95_ms"] / q["ghostdb_p95_ms"]) for q in bench["queries"] if not q["query"].startswith("worst routes")]))), 1),
                   "ghostdb_gb": round(bench["ghostdb_bytes_on_disk"] / 1e9, 2),
                   "postgres_gb": round(bench["pg_total_bytes"] / 1e9, 2),
                   "bytes_per_row": round(sum(bench["ghostdb_column_bytes_per_row"].values()), 1), "runs": bench["runs_per_query"],
