@@ -83,5 +83,57 @@
    }
   ],
   "geomean_faster_seven": 6.05
+ },
+ "riders": {
+  "riders": 5000,
+  "arrive_over_s": 30,
+  "refresh_every_s": 20,
+  "seconds": 40,
+  "rounds": 3,
+  "server": "one process, no cache in front, on the machine that also plays the riders",
+  "before": {
+   "each_request": {
+    "p50_ms": 1.5,
+    "p95_ms": 1143.0,
+    "p99_ms": 1665.9,
+    "max_ms": 1970.6
+   },
+   "whole_refresh": {
+    "p50_ms": 4,
+    "p95_ms": 2189,
+    "p99_ms": 2687,
+    "max_ms": 3692
+   },
+   "p95_ms_each_round": [
+    2219.8,
+    712.0,
+    1143.0
+   ],
+   "requests_per_s": 750,
+   "requests_in_all": 149985,
+   "failed_in_all": 2590
+  },
+  "after": {
+   "each_request": {
+    "p50_ms": 1.1,
+    "p95_ms": 28.7,
+    "p99_ms": 96.4,
+    "max_ms": 1298.8
+   },
+   "whole_refresh": {
+    "p50_ms": 3,
+    "p95_ms": 51,
+    "p99_ms": 234.0,
+    "max_ms": 1424
+   },
+   "p95_ms_each_round": [
+    41.0,
+    28.7,
+    15.4
+   ],
+   "requests_per_s": 750,
+   "requests_in_all": 149985,
+   "failed_in_all": 34
+  }
  }
 }

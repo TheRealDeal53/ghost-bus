@@ -1,0 +1,178 @@
+{
+ "tool": "Lighthouse 13.9.1",
+ "site": "https://ghost-bus-one.vercel.app",
+ "profile": "mobile, 150 ms round trip, 1.6 Mbit/s, CPU slowed 4x (simulated)",
+ "home": [
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.93,
+   "main_content_s": 0.93,
+   "blocked_ms": 1,
+   "layout_shift": 0,
+   "kib": 145,
+   "at": "2026-12-27T06:36"
+  },
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.93,
+   "main_content_s": 0.93,
+   "blocked_ms": 0,
+   "layout_shift": 0,
+   "kib": 145,
+   "at": "2026-12-27T06:36"
+  },
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.91,
+   "main_content_s": 0.91,
+   "blocked_ms": 0,
+   "layout_shift": 0,
+   "kib": 145,
+   "at": "2026-12-27T06:36"
+  },
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.92,
+   "main_content_s": 0.92,
+   "blocked_ms": 0,
+   "layout_shift": 0,
+   "kib": 145,
+   "at": "2026-12-27T21:26"
+  }
+ ],
+ "home_desktop": [
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.25,
+   "main_content_s": 0.25,
+   "blocked_ms": 0,
+   "layout_shift": 0,
+   "kib": 145,
+   "at": "2026-12-27T06:36"
+  }
+ ],
+ "answer_before_the_map_waited": [
+  {
+   "scores": {
+    "performance": 87,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 1.08,
+   "main_content_s": 1.82,
+   "blocked_ms": 477,
+   "layout_shift": 0.044,
+   "kib": 789,
+   "at": "2026-12-27T06:36"
+  },
+  {
+   "scores": {
+    "performance": 84,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 69
+   },
+   "first_paint_s": 0.92,
+   "main_content_s": 1.69,
+   "blocked_ms": 23,
+   "layout_shift": 0.316,
+   "kib": 789,
+   "at": "2026-12-27T06:37"
+  },
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 1.13,
+   "main_content_s": 1.13,
+   "blocked_ms": 38,
+   "layout_shift": 0,
+   "kib": 788,
+   "at": "2026-12-27T06:37"
+  }
+ ],
+ "answer": [
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.92,
+   "main_content_s": 1.68,
+   "blocked_ms": 45,
+   "layout_shift": 0.044,
+   "kib": 745,
+   "at": "2026-12-27T21:26"
+  },
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.93,
+   "main_content_s": 1.69,
+   "blocked_ms": 18,
+   "layout_shift": 0.037,
+   "kib": 745,
+   "at": "2026-12-27T21:26"
+  },
+  {
+   "scores": {
+    "performance": 99,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.91,
+   "main_content_s": 1.67,
+   "blocked_ms": 84,
+   "layout_shift": 0,
+   "kib": 746,
+   "at": "2026-12-27T21:26"
+  }
+ ]
+}

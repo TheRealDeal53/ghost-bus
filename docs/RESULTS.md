@@ -4,17 +4,19 @@
 |---|---|---|
 | Storage vs indexed PostgreSQL | **4.1 GB → 0.28 GB** for 30 M positions (14.8× smaller; 9.2× smaller than CSV) | `bench/results.json` |
 | Query latency vs indexed PostgreSQL 15 | **62× geometric-mean p95** over 7 queries (95 % CI 57–64), identical results; 36× without the query answered from stored block sums; 6.2× vs DuckDB | `bench/results.json` |
-| Arrival error vs the official feed | **1.81 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.9–14.7), on 5,025 trips of a day 12 days after training | `data/eval/nowcast_metrics.json` |
+| Arrival error vs the official feed | **1.81 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.9–14.7), on 5,025 trips of a day 12 days after training; **−16.4 %** on 4,021 trips of a second unseen day | `data/eval/nowcast_metrics.json` |
 | Predicted ranges | 79.3 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
 | Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
 | Speed-ups, the code before against the code after | p95 under load **871 → 3.4 ms**; average delay per route over 30 M rows **47 → 0.5 ms**; the seven benchmark queries **6.0×** | `bench/before_after.json` |
+| Riders at once | **5,000 simulated riders** on one server process, 750 requests/s, p95 **29 ms**, 34 failed of 149,985; the code before: 1.1 s | `bench/before_after.json` |
+| Page quality, live site on a simulated mid-range phone | Lighthouse **100 in every category** on the home page (0.9 s to draw, 145 KB); 99–100 for speed and 100 for the rest on a bus's page | `bench/lighthouse.json` |
 | New feed file to fresh answers | **45 ms** (p95 59 ms) for 703 buses, 1,411 trips and 40,231 stop predictions at rush hour | `bench/live_path.json` |
 | False ghost warnings | **2,640 → 6** on two held-out days: precision 4 % → 77 %, while flagging 16 % of the trips without GPS instead of 81 % | `data/eval/ghost_rules.json` |
 | Crash safety | 60 `kill -9` during writes: 0 of 845,130 acknowledged rows lost. 12 `kill -9` of the Kafka consumer plus a corrupt message: table identical to an undisturbed run | `chaos/results/` |
 | Ghost trips (batch study) | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 85 pytest (four in a real browser); 9,289 search checks; the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 86 pytest (five in a real browser); 9,289 search checks (all 9,109 pairs of a bus and a stop it serves put the right stop first, 2.1 ms a search); the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
 
 ## How each number was measured
 
@@ -91,8 +93,24 @@ feed: p95 fell from **871 ms to 3.4 ms**, with no failed requests. The median wa
 requests would miss it. An earlier run read 905 → 2.2 ms. p99 moves between runs with the agency's download speed (3.3 s → 79 ms here). (Until Dec 26 this page said 1,634 → 3 ms,
 from a 13-second run in which one stall weighed too much.)
 
+**Riders.** 5,000 simulated riders each do what an open stop page does: every 20 seconds, ask for the summary and the buses, then for the arrivals at their stop
+(`bench/riders.js`). They arrive over 30 s; response times count after that, failures from the start. One server process, no cache in front, on the laptop that also plays
+the riders. The old and new code took turns, 3 rounds of 40 s; medians of the rounds:
+
+| | p95 of one request | p95 of a whole refresh | p95 in each round | Requests/s | Failed |
+|---|---|---|---|---|---|
+| before | 1.1 s | 2.2 s | 2,220, 712, 1,143 ms | 750 | 2,590 of 149,985 |
+| **after** | **29 ms** | **51 ms** | 41, 29, 15 ms | 750 | **34** of 149,985 |
+
+The old code's number moves with the agency's download speed, because every request waited for the download: over all runs it was anywhere from 347 ms to 2.2 s. The new
+code's runs read 5 to 41 ms. When all 5,000 arrived within 20 seconds, some first connections were refused: macOS lets only 128 wait to be accepted.
+
 **One feed file, end to end** (`bench/live_path.py`): at rush hour a new file becomes fresh statuses for the whole network in 45 ms, and one rider's answer takes 6 ms more.
 On the live server, 40 refreshes on a Saturday night took a median 107 ms and at most 158 ms, download included.
+
+**The page.** Lighthouse 13.9.1 on the live site, phone profile (150 ms round trips, 1.6 Mbit/s, CPU slowed 4×), saved in `bench/lighthouse.json`. The home page scored 100 in every
+category in all four runs. A bus's page scored 84, 87 and 100 for speed: the map was drawn before the answer, which then pushed it down (a shift of up to 0.32; over 0.1 counts as a problem).
+On phones the map now waits for the answer: 99, 100 and 100, with a shift of at most 0.04. A browser test fails if it comes back.
 
 ## Where the time goes — `docker/profile.sh` (Linux, perf + bpftrace) → `data/profile/`
 
@@ -136,8 +154,12 @@ serverless function computes exactly what training computed, with the same file 
 | 90th-percentile error | 3.72 min | 3.20 min |
 | bus comes 2+ min *before* the time shown | 15.6 % | 11.4 % |
 
-Limits: one full test day so far, one agency, no snow or major events. The deployed model is retrained on all three days,
-so its own score comes from the live monitor (`scripts/monitor.py`), which shares no code with the model.
+**A second unseen day.** The deployed model learned from Dec 1, 2 and 14. It was then scored on the recordings of Dec 26, a Saturday, from 1:27 PM to midnight (with gaps while the laptop
+slept). Ten minutes ahead the error was 1.65 → 1.38 min, **−16.4 %** (95 % CI 15.5–17.4, 4,021 trips); over all horizons −16.4 % (15.4–17.5) on 2,477,415
+predictions. Against GPS instead of the agency's times: −16.2 % and −15.9 %. Buses that came 2+ min before the time shown fell from 16.5 % to 11.3 %.
+
+Limits: one full test day and most of a second, one agency, no snow or major events. The deployed model is also scored
+live by a monitor (`scripts/monitor.py`) that shares no code with it.
 
 ## Is a "likely ghost" really a ghost? — `ghostbus.alerts_eval --rules` → `data/eval/ghost_rules.json`
 
@@ -185,7 +207,9 @@ feed on 80, measurably worse on none, and 20 show no proven difference (the D Li
 
 A script that shares no code with the site records what riders are told, watches for 45 min, and scores arrivals, imaginary
 commuters' alerts and likely ghosts. Results are on the [health page](https://ghost-bus-one.vercel.app/health). It is scheduled
-for every 3 hours; as of Dec 26, 2026 GitHub had not started it by itself, so the three sessions so far were started by hand.
+for every 3 hours. GitHub started it by itself for the first time on Dec 27, 2026, and so far less often than asked: twice in 17 hours.
+
+As of Dec 27: 5 sessions (three started by hand), 5,716 predictions, 1.62 → 1.36 min, **−15.8 %**. Each session came out between −14.7 and −16.5 %.
 
 The first run (Dec 26, 1,230 predictions) read 1.36 min against 1.63 for the official feed, but 22 % of predictions had no known arrival. The
 monitor now watches longer and, where the agency recorded no arrival, uses the moment GPS shows the bus within 60 m of the stop. Replayed

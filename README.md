@@ -16,7 +16,8 @@ take the next one instead, and when to be at the stop. It can also warn your pho
 
 | | |
 |---|---|
-| **13.7% less error** | than the agency's own arrival times, 10 minutes ahead (1.81 → 1.56 min, 5,025 trips on a day the model never saw) |
+| **13.7% less error** | than the agency's own arrival times, 10 minutes ahead (1.81 → 1.56 min, 5,025 trips on a day the model never saw; 16.4% on a second such day) |
+| **5,000 riders at once** | simulated, on one server process: 95% of requests answered within 29 ms, down from 1.1 s |
 | **62× faster** | than indexed PostgreSQL at p95, on a time-series database written from scratch in C++20 (6.2× faster than DuckDB) |
 | **0 of 845,130 rows lost** | after killing the database 60 times while it was writing |
 | **84.5% of alerts right** | in a replay of 3,046 commutes; 20 of 26 buses called ghosts never appeared, over two test days |

@@ -2,10 +2,11 @@
 
 site     Requests stopped waiting for a feed refresh (b4eacdc). Both servers get the same open-loop load, 200 requests/s for
          a minute, at the same time, on the live feed. Needs k6 and `python deploy/prepare.py` run once; ~80 s.
+riders   The same two servers, taking turns, each keeping 5,000 simulated riders up to date (bench/riders.js); medians of 3 rounds, ~8 min.
 engine   Whole blocks answered from their stored sums, grouping by runs of equal keys (fd9842a), picked with a perf profile.
          Both builds load the same 30 M rows, must give the same answers, then take turns. Needs cmake; ~6 min, 3.5 GB of temporary files.
 
-  python bench/before_after.py [site] [engine]      -> bench/before_after.json
+  python bench/before_after.py [site] [riders] [engine]      -> bench/before_after.json
 """
 import json
 import math
@@ -18,6 +19,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +27,9 @@ sys.path.insert(0, str(ROOT / "python"))
 from ghostbus.db import GhostDB  # noqa: E402
 
 OUT = ROOT / "bench" / "before_after.json"
+NEW_SITE = ROOT / "deploy" / "vercel" / "api"
 RATE, SECS, ROUNDS, RUNS = 200, 62, 6, 15
+RIDERS, ARRIVE, RIDER_SECS, RIDER_ROUNDS = 5000, 30, 40, 3
 
 
 def checkout(commit: str, paths: list[str], to: Path) -> Path:
@@ -35,17 +39,21 @@ def checkout(commit: str, paths: list[str], to: Path) -> Path:
     return to
 
 
-def site(tmp: Path) -> dict:
+def old_site(tmp: Path) -> Path:
     old = checkout("b4eacdc^", ["deploy/vercel", "python/ghostbus", "data/models"], tmp / "site") / "deploy" / "vercel"
     (old / "data").mkdir()
     for f in ("schedpack.npz", "nowcast.npz"):
         shutil.copy(tmp / "site" / "data" / "models" / f, old / "data")
     for f in ("nowcast", "schedpack", "trees"):  # what deploy/prepare.py did then
         shutil.copy(tmp / "site" / "python" / "ghostbus" / f"{f}.py", old / "api" / f"_{f}.py")
-    apps = {"before": (old / "api", 8791), "after": (ROOT / "deploy" / "vercel" / "api", 8792)}
-    servers = [subprocess.Popen([sys.executable, "-m", "uvicorn", "index:app", "--port", str(p), "--log-level", "error"], cwd=d) for d, p in apps.values()]
+    return old / "api"
+
+
+@contextmanager
+def serving(*apps):
+    servers = [subprocess.Popen([sys.executable, "-m", "uvicorn", "index:app", "--port", str(p), "--log-level", "error"], cwd=d) for d, p in apps]
     try:
-        for _, p in apps.values():
+        for _, p in apps:
             for i in range(60):
                 try:
                     urllib.request.urlopen(f"http://127.0.0.1:{p}/api/summary", timeout=20).read()
@@ -54,14 +62,20 @@ def site(tmp: Path) -> dict:
                     time.sleep(.5)
             else:
                 raise RuntimeError(f"nothing answers on port {p}")
-        load = {n: subprocess.Popen(["k6", "run", "-q", "-e", f"BASE=http://127.0.0.1:{p}", "-e", f"RATES={RATE}", "-e", f"SECS={SECS}", "-e", f"OUT={tmp / n}.json",
-                                     str(ROOT / "bench" / "load.js")], stdout=subprocess.DEVNULL) for n, (_, p) in apps.items()}
-        for k in load.values():
-            k.wait()
+        yield
     finally:
         for s in servers:
             s.terminate()
             s.wait()
+
+
+def site(tmp: Path) -> dict:
+    apps = {"before": (old_site(tmp), 8791), "after": (NEW_SITE, 8792)}
+    with serving(*apps.values()):
+        load = {n: subprocess.Popen(["k6", "run", "-q", "-e", f"BASE=http://127.0.0.1:{p}", "-e", f"RATES={RATE}", "-e", f"SECS={SECS}", "-e", f"OUT={tmp / n}.json",
+                                     str(ROOT / "bench" / "load.js")], stdout=subprocess.DEVNULL) for n, (_, p) in apps.items()}
+        for k in load.values():
+            k.wait()
     out = {"requests_per_s": RATE, "seconds": SECS}
     for n in apps:
         m = json.loads((tmp / f"{n}.json").read_text())["metrics"]
@@ -69,6 +83,24 @@ def site(tmp: Path) -> dict:
         t = g("http_req_duration")
         out[n] = {**{f"p{q}_ms": round(t[f"p({q})"], 1) for q in (50, 95, 99)}, "max_ms": round(t["max"], 1), "requests": g("http_reqs")["count"],
                   "failed": g("http_reqs")["count"] - round(g("checks")["rate"] * g("http_reqs")["count"]), "dropped": g("dropped_iterations").get("count", 0)}
+    return out
+
+
+def riders(tmp: Path) -> dict:
+    apps, seen = {"before": (old_site(tmp), 8791), "after": (NEW_SITE, 8792)}, {"before": [], "after": []}
+    for _ in range(RIDER_ROUNDS):
+        for n, (d, p) in apps.items():
+            with serving((d, p)):
+                subprocess.run(["k6", "run", "-q", "-e", f"BASE=http://127.0.0.1:{p}", "-e", f"RIDERS={RIDERS}", "-e", f"ARRIVE={ARRIVE}", "-e", f"SECS={RIDER_SECS}", "-e", f"OUT={tmp / n}.json",
+                                str(ROOT / "bench" / "riders.js")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            seen[n].append({k: v["values"] for k, v in json.loads((tmp / f"{n}.json").read_text())["metrics"].items()})
+    out = {"riders": RIDERS, "arrive_over_s": ARRIVE, "refresh_every_s": 20, "seconds": RIDER_SECS, "rounds": RIDER_ROUNDS,
+           "server": "one process, no cache in front, on the machine that also plays the riders"}
+    for n, ms in seen.items():
+        spread = lambda k: {(f"p{q[2:-1]}" if q != "max" else q) + "_ms": round(statistics.median(m[k][q] for m in ms), 1) for q in ("p(50)", "p(95)", "p(99)", "max")}
+        total = lambda k: sum(int(m[k]["count"]) for m in ms)
+        out[n] = {"each_request": spread("wait_ms"), "whole_refresh": spread("refresh_ms"), "p95_ms_each_round": [round(m["wait_ms"]["p(95)"], 1) for m in ms],
+                  "requests_per_s": round(total("asked") / RIDER_SECS / RIDER_ROUNDS), "requests_in_all": total("asked_in_all"), "failed_in_all": total("failed_in_all")}
     return out
 
 
@@ -144,8 +176,8 @@ def take_turns(builds: dict, tmp: Path) -> dict:
 
 if __name__ == "__main__":
     res = json.loads(OUT.read_text()) if OUT.exists() else {}
-    for part in sys.argv[1:] or ["site", "engine"]:
+    for part in sys.argv[1:] or ["site", "riders", "engine"]:
         with tempfile.TemporaryDirectory() as d:
-            res[part] = {"site": site, "engine": engine}[part](Path(d))
+            res[part] = {"site": site, "riders": riders, "engine": engine}[part](Path(d))
         OUT.write_text(json.dumps(res, indent=1) + "\n")
         print(json.dumps(res[part], indent=1), flush=True)

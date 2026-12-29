@@ -7,10 +7,10 @@ const date = (d) => new Date(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T12
 async function getJSON(url, opts) { const r = await fetch(url, opts), d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong. Try again in a moment."); return d; }
 
 function proof(r) {
-  const f = r.forecast.at_10_min, v = r.forecast.rider_view, g = r.ghost_check.by_day[r.forecast.test_day], c = r.ghost_check, a = r.alerts;
+  const f = r.forecast.at_10_min, v = r.forecast.rider_view, g = r.ghost_check.by_day[r.forecast.test_day], c = r.ghost_check, a = r.alerts, again = Object.entries(r.forecast.prospective).pop();
   $("tested").textContent = `Measured on ${date(r.forecast.test_day)}, a day the model had never seen, about 10 minutes before each bus came.`;
   $("proof").innerHTML = [
-    [`${f.improvement_pct}% less error`, "than the official arrival time.", `${f.official_mae_min} min down to ${f.ours_mae_min} min on average, over ${fmt(f.trips)} trips. 95% interval: ${f.improvement_ci.join(" to ")}%.`],
+    [`${f.improvement_pct}% less error`, "than the official arrival time.", `${f.official_mae_min} min down to ${f.ours_mae_min} min on average, over ${fmt(f.trips)} trips. 95% interval: ${f.improvement_ci.join(" to ")}%.${again ? ` A second test, on ${date(again[0])}, gave ${again[1].improvement_pct}%.` : ""}`],
     [`${v.official.bus_came_2min_before_eta_pct}% → ${v.ours.bus_came_2min_before_eta_pct}%`, "chance the bus comes 2+ minutes before the time shown.", "That is the mistake that makes you miss it."],
     [`${g.right} of ${g.of}`, "trips it called ghosts never had a bus on GPS.", `A small sample, so the true rate could be ${g.ci.join(" to ")}%. It caught ${c.of_those_flagged.right} of the ${c.of_those_flagged.of} trips without GPS over three days.`],
     [`${a.right.pct}%`, "of phone alerts were right.", `From replaying ${fmt(a.outcome_known)} pretend commutes, not real riders. When a bus was fine, it stayed quiet ${a.quiet_when_fine.pct}% of the time.`],
@@ -60,7 +60,8 @@ $("examples").onclick = (e) => { const b = e.target.closest("button"); if (b) { 
 $("run").onclick = runQuery; $("sql").onkeydown = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") runQuery(); };
 
 getJSON("/results.json").then((r) => {
-  proof(r); routes(r); const b = r.benchmark;
+  proof(r); routes(r); const b = r.benchmark, l = r.riders;
+  $("loadsub").textContent = `We tested it with ${fmt(l.riders)} pretend riders at once, all on one copy of the server, running on a laptop. 95% of requests were answered within ${Math.ceil(l.p95_ms)} ms.`;
   $("dbsub").textContent = `GhostDB answers ${b.queries.length} transit queries ${Math.round(b.geomean_p95_speedup)}× faster than indexed PostgreSQL at the 95th percentile (${Math.round(b.geomean_p95_without_block_sums)}× without the one query it answers from stored totals) and ${b.geomean_p95_vs_duckdb.toFixed(1)}× faster than DuckDB, with identical answers. ${b.rows / 1e6} million positions take ${b.ghostdb_gb} GB instead of ${b.postgres_gb} GB.`;
 }).catch((e) => { $("proof").innerHTML = `<p class="err">${esc(e.message)}</p>`; });
 getJSON("/api/archive").then((a) => { NAMES = a.routes; $("arch").textContent = `${fmt(a.rows)} real bus positions`; }).catch(() => {});

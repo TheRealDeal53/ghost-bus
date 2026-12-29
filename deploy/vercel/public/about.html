@@ -45,6 +45,7 @@
     <div class="lane"><b>Live</b><span>Metro's GPS feed</span><i></i><span>Match buses to trips</span><i></i><span>Predict, or call it a ghost</span><i></i><span class="end">This site and phone alerts</span></div>
     <div class="lane"><b>Archive</b><span>A copy every 30 s</span><i></i><span>Train on past days</span><i></i><span>Test on a day it never saw</span><i></i><span class="end">The model the live path uses</span></div>
   </figure>
+  <p class="sub" id="loadsub"></p>
 </section>
 
 <section id="database"><h2>A database written for this, from scratch</h2><p class="sub" id="dbsub"></p>
@@ -54,7 +55,7 @@
 </section>
 
 <section><h2>What it can't do yet</h2>
-  <ul class="limits"><li>A bus with broken GPS looks the same as a bus that isn't there.</li><li>It misses most ghosts on purpose. Telling you a real bus isn't coming would make you miss it, so it speaks up only when it is fairly sure.</li><li>The accuracy above comes from one full day of testing. Scoring on the live site has only just started: see the <a href="/health">status page</a>.</li><li>It covers King County Metro only.</li></ul>
+  <ul class="limits"><li>A bus with broken GPS looks the same as a bus that isn't there.</li><li>It misses most ghosts on purpose. Telling you a real bus isn't coming would make you miss it, so it speaks up only when it is fairly sure.</li><li>The accuracy above comes from one full day of testing and an afternoon and evening of a second. The live site has been scored only since December 26, 2026: see the <a href="/health">status page</a>.</li><li>It covers King County Metro only.</li></ul>
 </section>
 <footer><p>Built by <a href="https://github.com/TheRealDeal53">TheRealDeal53</a>. <a href="https://github.com/TheRealDeal53/ghost-bus">Source code</a> · <a href="https://github.com/TheRealDeal53/ghost-bus/blob/main/docs/RESULTS.md">Every number and how it was measured</a> · <a href="/health">Live status</a><br>Not affiliated with King County Metro.</p></footer>
 </div>

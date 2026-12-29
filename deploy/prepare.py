@@ -59,6 +59,7 @@ client = client.replace("from . import ROOT", "ROOT = Path(__file__).resolve().p
 bench = json.load(open(ROOT / "bench" / "results.json"))
 geo = json.load(open(EVAL / "geomatch.json"))
 now = json.load(open(EVAL / "nowcast_metrics.json"))
+riders = json.load(open(ROOT / "bench" / "before_after.json"))["riders"]
 alerts, byroute = json.load(open(EVAL / "alerts_metrics.json")), json.load(open(EVAL / "route_metrics.json"))
 results = {
     "benchmark": {"rows": bench["rows"], "geomean_p95_speedup": bench["geomean_p95_speedup"],
@@ -79,6 +80,8 @@ results = {
     "routes": {k: byroute[k] for k in ("test_day", "min_trips", "routes_listed", "routes_with_too_few_trips", "better", "worse", "routes")},
     "chaos": {k: json.load(open(ROOT / "chaos" / "results" / f"{k}_crash.json")) for k in ("engine", "ingest")},
     "load": json.load(open(ROOT / "bench" / "load.json")) if (ROOT / "bench" / "load.json").exists() else None,
+    "riders": {"riders": riders["riders"], "requests_per_s": riders["after"]["requests_per_s"], "p95_ms": riders["after"]["each_request"]["p95_ms"],
+               "requests": riders["after"]["requests_in_all"], "failed": riders["after"]["failed_in_all"]},
     "geomatch": {"off_shape_pct": geo["off_shape_pct"], "corrected_pct": geo["corrected_pct_of_off_shape"]},
 }
 (OUT / "public" / "results.json").write_text(json.dumps(results, indent=1))

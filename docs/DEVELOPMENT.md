@@ -64,7 +64,7 @@ bench/run_full.sh                                            # vs PostgreSQL and
 for d in 20261201 20261202 20261214; do python -m ghostbus.nowcast_data --day $d; done; python -m ghostbus.nowcast_train
 python chaos/engine_crash.py; scripts/kafka.sh start && python chaos/ingest_crash.py            # kill -9 tests
 k6 run -e BASE=http://127.0.0.1:8790 -e OUT=raw.json bench/load.js && python bench/load_report.py raw.json
-python bench/before_after.py                                 # two speed-ups: the code before each against today's, about 6 min
+python bench/before_after.py                                 # the code before each speed-up against today's, about 16 min; add site, riders or engine to run one
 python bench/live_path.py                                    # new feed file → fresh answers, and ingest speed, about 1 min
 python -m ghostbus.alerts_eval --rules                       # the first ghost rule against today's
 python bench/rollup.py                                       # pandas vs PySpark vs DuckDB
