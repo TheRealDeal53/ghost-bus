@@ -99,6 +99,25 @@ def test_a_ghost_is_never_the_answer(site):
     pw.expect(p.locator("#more")).to_contain_text(route)
 
 
+def test_the_page_holds_still_when_the_answer_arrives(site):
+    """The map used to be drawn first, and a slow answer then pushed it down under the rider's thumb."""
+    open_, w = site
+    t, sched = w.pick(-1500, -900, 25)
+    w.add(t, sched)
+    stop, route = ahead(w, t, sched)
+    p = open_("/")
+
+    def slow(r):
+        time.sleep(.7)
+        r.continue_()
+    p.route("**/api/arrivals*", slow)
+    p.goto(p.url + f"?route={route}&stop={stop}")
+    pw.expect(p.locator("#view .sign")).to_be_visible()
+    p.wait_for_timeout(500)
+    moved = p.evaluate("""new Promise((done) => new PerformanceObserver((l) => done(l.getEntries().reduce((a, e) => a + e.value, 0))).observe({ type: "layout-shift", buffered: true }))""")
+    assert moved < .1, f"things on the page moved by {moved:.2f}; Google calls anything over 0.1 a problem"
+
+
 def test_nothing_that_works_only_with_a_mouse_and_nothing_sideways(site):
     open_, w = site
     t, sched = w.pick(-1500, -900, 25)

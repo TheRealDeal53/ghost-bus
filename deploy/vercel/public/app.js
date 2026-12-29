@@ -124,10 +124,11 @@ function etas() {  // the answer in brief, next to each saved or recent bus
 
 // ------------------------------------------------------------ one stop
 async function stopView() {
-  put(loading); const n = nav, id = S.stop, route = S.route; loadArrivals(true);
+  put(loading); const n = nav, id = S.stop, route = S.route, answer = loadArrivals(true);
   const net = await loadNet().catch(() => null), s = net?.stops[net.byId.get(id)]; if (n !== nav || !s) return;
   if (route) document.title = `${route} at ${s[1]} · Ghost Bus`;
   recent.set([[id, s[1], route || ""], ...recent.get().filter((r) => !same(r, id, route))].slice(0, 8));
+  if (!wide.matches) { await answer; if (n !== nav || !last) return; }  // on a phone the map sits under the answer: drawn first, the answer would push it down
   if (!await showMap(Boolean(route) || wide.matches)) return;
   if (route) loadPath(); pin(s); drawMe(); look([[s[3], s[2]]], 15.5); frame();
 }
