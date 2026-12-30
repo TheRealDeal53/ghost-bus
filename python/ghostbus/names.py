@@ -103,6 +103,7 @@ def place(text: str):
 
 
 _KEYS = {p[0]: [" ".join(tokens(x)) for x in (*p[1].split("|"), p[0])] for p in PLACES}
+says_place = lambda text, name: bool(p := place(name)) and any(f" {k} " in f" {' '.join(tokens(text))} " for k in _KEYS[p[0]])  # "is the 44 at u dub late" says "University of Washington"
 route_key = lambda t: re.sub(r"^([a-h])line$", r"\1", re.sub(r"[^a-z0-9]+", "", re.sub(r"\b(bus|route|rapidride|rapid ride|metro|line|the)\b", " ", t.lower())))
 
 
@@ -135,12 +136,18 @@ class Names:
         w = text.split()
         return next((r for n in range(len(w), 0, -1) if (r := self.keys.get(route_key(" ".join(w[:n]))))), None)
 
-    def routes_in(self, text: str) -> tuple[list[str], list[str]]:
-        """(routes named in '7 or 14', the parts that are no route)."""
+    def routes_in(self, text: str, stop: str | None = None) -> tuple[list[str], list[str]]:
+        """(routes named in '7 or 14', the parts that are no route). "The streetcar" is two: the one at that stop, if it says."""
         if whole := self.keys.get(route_key(text)):
             return [whole], []
-        got = [(p, self.route(p)) for p in re.split(r"\s*(?:,|/|&|\bor\b|\band\b|\bvs\b)\s*", text, flags=re.I) if p.strip()]
-        return list(dict.fromkeys(r for _, r in got if r)), [p for p, r in got if not r]
+        got = [(p, [r] if (r := self.route(p)) else self._called(p, stop)) for p in re.split(r"\s*(?:,|/|&|\bor\b|\band\b|\bvs\b)\s*", text, flags=re.I) if p.strip()]
+        return list(dict.fromkeys(r for _, l in got for r in l)), [p for p, l in got if not l]
+
+    def _called(self, text: str, stop: str | None) -> list[str]:
+        """Routes with a name instead of a number, by a part of it."""
+        q = [t for t in tokens(text) if len(t) > 3]
+        l = [r for r in self.routes if q and not re.search(r"\d|^[A-H] Line$", r) and all(any(w.startswith(t) for w in tokens(r)) for t in q)]
+        return [r for r in l if self.stops_of(r, stop)] or l if stop and len(l) > 1 else l
 
     def metres(self, i: int, lat: float, lon: float) -> int:
         return math.floor(111132 * math.hypot(self.pack.stop_lat[i] - lat, (self.pack.stop_lon[i] - lon) * math.cos(math.radians(lat))) + .5)

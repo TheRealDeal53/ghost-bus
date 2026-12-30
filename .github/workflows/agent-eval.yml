@@ -7,24 +7,25 @@ on:
     inputs:
       worlds: {description: "tuned, test, or names separated by commas", default: tuned}
       versions: {description: "before, after, or both", default: both}
+      parts: {description: "machines a moment is shared among, 1 to 4", default: "2"}
 permissions: {contents: read}
 env: {OLLAMA: 0.40.4, OLLAMA_MODELS: /home/runner/models, OLLAMA_NUM_PARALLEL: 1, OLLAMA_KEEP_ALIVE: "-1", GHOSTBUS_LOCAL_MODEL: "qwen2.5:7b", MACHINE: "GitHub runner, 4 CPUs"}
 jobs:
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    outputs: {worlds: "${{ steps.pick.outputs.worlds }}", versions: "${{ steps.pick.outputs.versions }}"}
+    outputs: {worlds: "${{ steps.pick.outputs.worlds }}", versions: "${{ steps.pick.outputs.versions }}", parts: "${{ steps.pick.outputs.parts }}"}
     steps:
       - uses: actions/checkout@v5
       - id: pick
-        env: {W: "${{ inputs.worlds }}", V: "${{ inputs.versions }}"}
+        env: {W: "${{ inputs.worlds }}", V: "${{ inputs.versions }}", P: "${{ inputs.parts }}"}
         run: |
           python3 - >> $GITHUB_OUTPUT <<'P'
           import json, os, pathlib, re
           tuned = re.search(r"TUNED = \((.*?)\)", open("bench/agent_eval.py").read())[1].replace('"', "").split(", ")
           have = sorted(p.stem for p in pathlib.Path("bench/agent_worlds").glob("*.zip"))
           want = {"tuned": tuned, "test": [w for w in have if w not in tuned]}.get(os.environ["W"]) or [w for w in have if w in os.environ["W"].split(",")]
-          print("worlds=" + json.dumps(want), "versions=" + json.dumps(["before", "after"] if os.environ["V"] == "both" else [os.environ["V"]]), sep="\n")
+          print("worlds=" + json.dumps(want), "versions=" + json.dumps(["before", "after"] if os.environ["V"] == "both" else [os.environ["V"]]), "parts=" + json.dumps([f"{k + 1}/{os.environ['P']}" for k in range(int(os.environ["P"]))]), sep="\n")
           P
       - uses: actions/cache@v6
         id: have
@@ -43,7 +44,8 @@ jobs:
       matrix:
         version: ${{ fromJSON(needs.prepare.outputs.versions) }}
         world: ${{ fromJSON(needs.prepare.outputs.worlds) }}
-    name: ${{ matrix.version }}, ${{ matrix.world }}
+        part: ${{ fromJSON(needs.prepare.outputs.parts) }}
+    name: ${{ matrix.version }}, ${{ matrix.world }}, ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -59,9 +61,9 @@ jobs:
         run: |
           ~/ollama/bin/ollama serve > ollama.log 2>&1 &
           curl -sf --retry 20 --retry-connrefused --retry-delay 1 localhost:11434
-          python bench/agent_eval.py --run ${{ matrix.world }} --version ${{ matrix.version }} --show
+          python bench/agent_eval.py --run ${{ matrix.world }} --version ${{ matrix.version }} --part ${{ matrix.part }} --show
       - uses: actions/upload-artifact@v7
-        with: {name: "agent-${{ matrix.world }}-${{ matrix.version }}", path: bench/agent_runs/*.json, retention-days: 90}
+        with: {name: "agent-${{ matrix.world }}-${{ matrix.version }}-${{ strategy.job-index }}", path: bench/agent_runs/*.json, retention-days: 90}
       - if: failure()
         run: tail -40 ollama.log
   result:

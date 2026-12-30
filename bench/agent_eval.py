@@ -414,7 +414,7 @@ def right(q: dict, reply: str, results: list[str] = ()) -> bool:
         return count_in(reply, q["route"], r"late|behind|delay" if k == "how many late" else r"no bus|ghost|missing|without a bus|not coming") == want
     if k == "line or bus":
         line = re.search(r"whole line|entire line|line is (also )?(late|behind|running)|they('re| are) all|all (of the |the )?\w* ?(buses|\d+s)|other (\w+ )?buses[^.]*\b(also|too|late)\b|others? (are|is) (also )?(late|behind)|not (just|only) (this|your|that)|line-wide", t)
-        bus = re.search(r"(only|just) (this|your|that|the next|one|the)( \w+)? ?(bus|one)?|only your|only this|not the whole|isn't the whole|not (all|the entire)|others? \w* ?(buses )?[^.]*(on time|not late)", t)
+        bus = re.search(r"(only|just) (this|your|that|the next|1|the)( \w+)? ?(bus|1)?|only your|only this|not the whole|isn't the whole|not (all|the entire)|others? \w* ?(buses )?[^.]*(on time|not late)", t)
         got = "line" if line and not (bus and bus.start() < line.start()) else "bus" if bus else None
         return got == want
     if k in ("last bus", "first bus"):
@@ -525,10 +525,12 @@ def no_model(w: World, qs: list[dict]):
     return ask
 
 
-def run(name: str, version: str, only: str | None, show: bool) -> dict:
+def run(name: str, version: str, only: str | None, show: bool, part: str = "1/1") -> dict:
     from ghostbus import agent
     w = World(name)
     qs = [q for q in questions(w) if (not only or q["kind"] in only.split(",")) and (version != "tools" or q["kind"] not in ("not about arrivals", "the future"))]
+    k, n = map(int, part.split("/"))
+    qs = qs[k - 1::n]
     if version == "before":
         ask = first_helper(serve(first_service(w)))
     elif version == "tools":
@@ -569,7 +571,7 @@ def summary(runs: list[dict]) -> dict:
     has, no = [q for q in qs if q["kind"] not in NO_ANSWER], [q for q in qs if q["kind"] in NO_ANSWER]
     calls, sec = [q for q in qs if q["right_call"] is not None], sorted(q["seconds"] for q in qs)
     of = lambda f, l: share(sum(bool(f(q)) for q in l), len(l))
-    return {"worlds": sorted(r["world"] for r in runs), "all": of(lambda q: q["right"], qs), "with_an_answer": of(lambda q: q["right"], has), "says_so_when_there_is_none": of(lambda q: q["right"], no),
+    return {"worlds": sorted({r["world"] for r in runs}), "all": of(lambda q: q["right"], qs), "with_an_answer": of(lambda q: q["right"], has), "says_so_when_there_is_none": of(lambda q: q["right"], no),
             "refused_a_question_it_could_answer": of(lambda q: not q["right"] and REFUSES.search(q["reply"]) and not minutes_in(q["reply"]) and not clock_re.search(q["reply"]), has),
             "right_tool_and_words": of(lambda q: q["right_call"], calls), "replies_with_a_made_up_number": of(lambda q: q["made_up"], qs), "sent_back_by_the_check": of(lambda q: q["sent_back"], qs),
             "ended_with_the_tools_sentence": of(lambda q: not q["own_words"], qs), "seconds": {"p50": statistics.median(sec), "p95": sec[int(.95 * (len(sec) - 1))]} if sec else {},
@@ -592,6 +594,7 @@ def main():
     ap.add_argument("--run", metavar="WORLD")
     ap.add_argument("--version", choices=["before", "after", "tools"], default="after")
     ap.add_argument("--kinds", help="only these kinds of question, comma-separated")
+    ap.add_argument("--part", default="1/1", help="2/3 asks the second third of the questions, so that three machines can share them")
     ap.add_argument("--show", action="store_true", help="print every reply")
     ap.add_argument("--merge", action="store_true")
     a = ap.parse_args()
@@ -602,10 +605,10 @@ def main():
         for q in questions(World(a.list)):
             print(f"{q['kind']:18s} {q['want']!s:>8.24s}  {q['q']}")
     if a.run:
-        r = run(a.run, a.version, a.kinds, a.show)
+        r = run(a.run, a.version, a.kinds, a.show, a.part)
         if a.version != "tools":
             RUNS.mkdir(exist_ok=True)
-            (RUNS / f"{a.run}-{a.version}.json").write_text(json.dumps(r, indent=1, ensure_ascii=False) + "\n")
+            (RUNS / f"{a.run}-{a.version}-{a.part[0]}.json").write_text(json.dumps(r, indent=1, ensure_ascii=False) + "\n")
         print(json.dumps(summary([r]), indent=1))
     if a.merge:
         print(json.dumps(merge(), indent=1))

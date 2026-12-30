@@ -44,7 +44,8 @@ async function suggest() {
   try { net = await loadNet(); } catch { show([]); $("note").textContent = "Could not load the list of stops. Check your connection."; return; }
   if (n !== typed) return;
   const l = options(net, t); show(l);
-  if (!l.length) $("note").textContent = `Nothing matches "${t}". Try a route number, a street like "Pike", or the number on the bus stop sign.`;
+  if (notOurs(t)) $("note").textContent = "Link light rail, trains and ferries are not Metro's, so Ghost Bus can't check them.";
+  else if (!l.length) $("note").textContent = `Nothing matches "${t}". Try a route number, a street like "Pike", or the number on the bus stop sign.`;
 }
 $("q").addEventListener("input", suggest);
 $("q").addEventListener("focus", () => { $("q").select(); if (touch.matches) $("find").scrollIntoView({ block: "start", behavior: calm.matches ? "auto" : "smooth" }); });

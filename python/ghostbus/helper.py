@@ -28,6 +28,8 @@ except ImportError:  # the copy inside the site, where modules sit side by side
 SITE = "https://ghost-bus-one.vercel.app"
 LATE_MIN, QUIET_S = 5, 300  # as on the page
 OLD_S = 180
+ANOTHER_DAY = re.compile(r"\b(tomorrow|yesterday|later|weeks?|weekend|months?|(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?s?|(jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]* \d+)\b", re.I)
+NOT_YET = "Nobody can know yet {} {}: Metro's live data only covers right now. Check again shortly before you leave."
 NIGHT_H = 4  # a day of service ends around 4 AM: at 1 AM "tonight" still means last evening's buses
 ABOUT = ("Live King County Metro buses in and around Seattle: whether a bus is really coming, when, and how late. Every tool returns `answer`, a finished sentence that is already "
          "checked: base the reply on it, and never add a time or a number that is not in the result. It covers King County Metro's buses and streetcars only: no light rail, "
@@ -35,26 +37,27 @@ ABOUT = ("Live King County Metro buses in and around Seattle: whether a bus is r
 NOT_OURS = [(re.compile(rf"\b({words})\b", re.I), name) for words, name in (
     ("link|light ?rail|(?:1|2|one|two|t) line", "light rail"), ("trains?|sounder|amtrak", "trains"), ("monorail", "the monorail"), ("ferry|ferries|water taxi", "ferries"), ("uber|lyft|taxis?|cabs?", "taxis"))]
 TEXT = lambda d: {"type": "string", "description": d}
-STOP = TEXT('The stop, as the rider says it: a corner ("3rd and Pike"), a place ("UW Station") or the number on its sign ("575").')
-TOWARD = TEXT('Where the rider is going, or a compass direction, if they said so: "downtown", "northbound".')
-DUE = TEXT('Only when the rider says when an app or a sign shows this bus: "26 min" or "7:10 PM". The answer is then about that very bus.')
+STOP = TEXT("The stop in the rider's own words, all of it: a corner, a place, or the number on its sign.")
+TOWARD = TEXT("Where the rider is going, in their own words. Leave it out if they did not say.")
 READS = {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}
 TOOLS = [
     {"name": "next_bus", "title": "Is my bus really coming?", "annotations": READS,
-     "description": "The next bus at a stop, live: how many minutes away, whether it is really coming, how late it is and whether the whole line is late or only this bus, when to be at the stop. "
-                    "Give two routes to learn which comes first. Leave the route out for every bus at the stop.",
-     "inputSchema": {"type": "object", "properties": {"stop": STOP, "route": TEXT('The bus: "7", "E Line". Two to compare: "7 or 14".'), "toward": TOWARD, "due": DUE},
-                     "required": ["stop"], "additionalProperties": False}},
+     "description": "The next bus at a stop, live: how many minutes away, whether it is really coming, how late it is, whether only this bus is late or the whole line, when to be at the stop, "
+                    "and which of two buses comes first. Not for the first or the last bus of a day.",
+     "inputSchema": {"type": "object", "properties": {"route": TEXT('The number or name of the bus ("the next 5 to ..." is route 5). To compare two, both in one call: "5 or 40". "any" for every bus at the stop.'), "stop": STOP, "toward": TOWARD,
+                                                      "due": TEXT('Only when the rider says when an app or a sign shows this bus, in their words: "in 26 min", "at 7:10 PM". The answer is then about that very bus.')},
+                     "required": ["route", "stop"], "additionalProperties": False}},
     {"name": "line_status", "title": "How is a line doing?", "annotations": READS,
-     "description": "A whole bus line right now, not one stop: how many of its buses are on GPS, how many are late, how late the latest is, and trips that probably have no bus (ghosts).",
-     "inputSchema": {"type": "object", "properties": {"route": TEXT('The bus: "7", "E Line". Leave out for the whole network.'),
-                                                      "late_minutes": {"type": "integer", "minimum": 1, "maximum": 60, "description": "Count a bus as late from this many minutes. 5 if left out."}},
+     "description": "A whole bus line right now, when no stop is named: how many of its buses are on GPS, how many are late, how late the latest is, and trips that probably have no bus (ghosts).",
+     "inputSchema": {"type": "object", "properties": {"route": TEXT("The number or name of the bus. Leave out for the whole network."),
+                                                      "late_minutes": {"type": "integer", "minimum": 1, "maximum": 60, "description": "Count a bus as late from this many minutes, if the rider gave a number. 5 if left out."},
+                                                      "when": TEXT("Only if the rider asks about another time than now, in their own words.")},
                      "additionalProperties": False}},
     {"name": "timetable", "title": "First, last and scheduled buses", "annotations": READS,
-     "description": "The timetable of a bus at a stop: the first and the last bus of a day, and the scheduled times. Not live.",
-     "inputSchema": {"type": "object", "properties": {"stop": STOP, "route": TEXT('The bus: "7", "E Line".'), "toward": TOWARD,
+     "description": "The last bus tonight, the first bus of a day, and the scheduled times of a bus at a stop. Not live.",
+     "inputSchema": {"type": "object", "properties": {"route": TEXT("The number or name of the bus."), "stop": STOP, "toward": TOWARD,
                                                       "day": TEXT('"today" (if left out), "tomorrow", a weekday, or a date like 2026-12-31.')},
-                     "required": ["stop", "route"], "additionalProperties": False}}]
+                     "required": ["route", "stop"], "additionalProperties": False}}]
 
 whole = lambda x: math.floor(x + .5)  # as JavaScript rounds
 clean = lambda head: re.sub(r" (Via|Of|And|The) ", lambda m: m[0].lower(), head)
@@ -124,7 +127,7 @@ class Helper:
         args, takes = {k: v for k, v in args.items() if v not in (None, "", [])}, tool["properties"]
         if wrong := sorted(set(args) - set(takes)):
             raise Unclear(f"{name} has no argument {listed(wrong)}. It takes {listed(list(takes))}.")
-        if missing := [k for k in tool.get("required", ()) if k not in args]:
+        if missing := [k for k in tool.get("required", ()) if k not in args and (k, name) != ("route", "next_bus")]:  # no route is every bus
             raise Unclear({"stop": "Which stop? A street corner, a place, or the number on the stop's sign.", "route": "Which bus? A route such as 7 or E Line."}[missing[0]])
         for k, v in args.items():
             if takes[k]["type"] == "integer":
@@ -164,11 +167,11 @@ class Helper:
     def _old(self, s: dict, now: float) -> list[str]:
         return [f"Metro's live data is {whole((now - s['feed_ts']) / 60)} min old, so this may be off."] if now - s["feed_ts"] > OLD_S else []
 
-    def _routes(self, said: str) -> tuple[list[str], list[str]]:
+    def _routes(self, said: str, stop: str | None = None) -> tuple[list[str], list[str]]:
         """(the routes meant, what to say about names that are none)."""
         if name := next((n for p, n in NOT_OURS if p.search(said)), None):
             raise Nothing(f"I only have King County Metro's buses and streetcars, so I can't check {name}.")
-        got, no = self.names.routes_in(said)
+        got, no = self.names.routes_in(said, stop)
         told = [f'King County Metro has no bus called "{x}", so I can\'t check it.' for x in no]
         if not got:
             raise Nothing(" ".join(told) or "Which bus? A route such as 7 or E Line.")
@@ -268,8 +271,10 @@ class Helper:
         N, site, told = self.names, self.site, []
         if not toward and (m := re.match(r"(.+?),?\s+(?:towards?|heading)\s+(.+)", stop, re.I)):
             stop, toward = m[1], m[2]
-        if route:
-            routes, told = self._routes(route)
+        if due_said and ANOTHER_DAY.search(due_said):
+            raise Nothing(NOT_YET.format("whether a bus will really come, or how late,", due_said), hint="timetable has the scheduled times of another day.")
+        if route and not re.fullmatch(r"(any|all|every|each)( bus(es)?| route| of them)?", route.lower()):
+            routes, told = self._routes(route, stop)
             boards = self._boards(routes, stop, toward, told)
         else:
             routes, boards = [], [(None, None, self._stops(stop), True)]
@@ -367,8 +372,10 @@ class Helper:
         return {"answer": " ".join(told), "buses": buses[:8] + off[:4], "lines_here": sorted({x for i in here for x in N.serves[i]}, key=lambda x: (len(x), x)), "link": self.link(stop=here[0])}
 
     # ------------------------------------------------------------ line_status
-    def line_status(self, route: str | None = None, late_minutes: int = LATE_MIN) -> dict:
+    def line_status(self, route: str | None = None, late_minutes: int = LATE_MIN, when: str | None = None) -> dict:
         routes, told = self._routes(route) if route else ([], [])
+        if when and ANOTHER_DAY.search(when):
+            raise Nothing(NOT_YET.format(f"how late {'the ' + listed(routes) if routes else 'the buses'} will be", when))
         s, on = self._snapshot()
         now = self.site.time.time()
         if not on:
@@ -385,6 +392,10 @@ class Helper:
         if run:
             told.append((f"{len(late)} {'is' if len(late) == 1 else 'are'} {late_minutes} or more minutes late." if late else f"None is {late_minutes} or more minutes late.")
                         + (f" The latest is {top} min late, toward {clean(worst['headsign'])}{'' if routes else ' on the ' + worst['route']}." if top >= 1 else ""))
+            if routes and late and len(run) > 1:
+                rest = len(run) - len(late)
+                told.append("All of them are late: it is the whole line." if not rest else "Most of them are late: it is the whole line, not just one bus." if len(late) > rest
+                            else f"The other {rest} {'is' if rest == 1 else 'are'} closer to the timetable: it is not the whole line.")
         elif quiet:
             told.append("This line usually runs without sharing its location, so I can't see how it is doing. Go by the timetable.")
         told.append(f"{many(len(gone), 'trip', 'trips')} probably {'has' if len(gone) == 1 else 'have'} no bus: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5]) + "." if gone
@@ -421,7 +432,7 @@ class Helper:
 
     def timetable(self, stop: str, route: str, toward: str | None = None, day: str = "today") -> dict:
         N, site, now = self.names, self.site, self.site.time.time()
-        routes, told = self._routes(route)
+        routes, told = self._routes(route, stop)
         days, rows = self._days(day, now), []
         boards = self._boards(routes, stop, toward, told)
         for r, d, ix, _ in boards:

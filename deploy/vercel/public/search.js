@@ -117,7 +117,7 @@ function stopOptions(net, t, bus) {
   if (!out.length) { const l = all(6); if (l.length) out.push({ head: `The ${bus} does not stop there. These buses do:` }, ...l); }
   return out;
 }
-function options(net, t) {
+function matches(net, t) {
   const at = (x, bus) => { const p = placeOptions(net, x, bus); return p.length && p[0].head.includes("does not stop") ? { p: [], s: stopOptions(net, x, bus), none: p } : { p, s: stopOptions(net, x, bus), none: [] }; };
   const pick = ({ p, s, none }) => (p.length ? p : s.length && !/does not stop/.test(s[0].head || "") ? s : none.length ? none : s);
   if (S.route) return pick(at(t, S.route));
@@ -127,4 +127,16 @@ function options(net, t) {
   if (stops.length && (!both || !out.length)) out.push({ head: "Stops" }, ...stops.slice(0, near.length ? 5 : 10));
   return out;
 }
-
+// A whole question, typed or dictated, when the words as they are find nothing: "when is the next 7 at third and pike", "7 from 3rd and pike to rainier beach"
+const ASKING = /\b(when|where|what|which|how|is|are|does|do|will|can|the|a|my|me|i|s|next|coming|come|comes|get|gets|here|there|arrive|arrives|arriving|leave|leaves|leaving|due|late|now|today|tonight|please|hey|show|tell|long|far|until|till|for|bus|buses|route|stop|time|times|real|really|actually|running|from|at|on|of|in|by|near)\b/gi;
+function options(net, t) {
+  const l = matches(net, t); if (l.length) return l;
+  const [, ask, way = ""] = t.replace(/[^\w&/ -]+/g, " ").trim().match(/^(.*?)(?:\s(?:to|towards?)\s+(.+))?$/i), plain = ask.replace(ASKING, " ").replace(/^\W+|\W+$/g, "").replace(/\s+/g, " ");
+  const out = plain && plain !== t.trim() ? matches(net, plain) : [], w = tokens(way.replace(ASKING, " "));
+  if (!w.length || !/^Toward /.test(out[0]?.head)) return out;
+  // the way they are going comes first: its sign, or a stop further along; the way that comes from there goes last
+  const p = placeFor(way), on = (ix) => ix.some((i) => misfit(w, net.words[i]) < Infinity) || (p && around(net, p, ix).length > 0);
+  const order = ([{ head }, { to }]) => Math.min(...(net.routes[to?.route] || []).filter(([h]) => `Toward ${h}` === head).map(([h, ix]) => { const k = ix.indexOf(net.byId.get(to.stop)); return misfit(w, tokens(h)) < Infinity || on(ix.slice(k + 1)) ? 0 : on(ix.slice(0, k)) ? 2 : 1; }));
+  return out.reduce((g, o) => (o.head ? [...g, [o]] : (g.at(-1).push(o), g)), []).sort((a, b) => order(a) - order(b)).flat();
+}
+const notOurs = (t) => /\b(link|light ?rail|[12t] line|sounder|monorail|ferry|ferries|train|amtrak)\b/i.test(t);

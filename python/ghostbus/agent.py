@@ -1,14 +1,18 @@
-"""Ask about a bus in plain words. A language model picks the tool, the site answers, and a check stands between the model and the rider.
+"""Ask about a bus in plain words. A language model picks the tool, the site answers, and a check stands on both sides of the model.
 
   python -m ghostbus.agent "Is the 7 really coming at 3rd and Pike?"      # the live site; Claude or a free model on this machine
   python -m ghostbus.agent -v --backend local "How many E Line buses are late?"
 
-    model --(tool call)--> tools --> model --(reply)--> check --> rider
-                                       ^------(once)------'
+    model --(tool call)--> check --> tools --> model --(reply)--> check --> rider
+                                                 ^------(once)------'
 
-The tools live on the site (helper.py, served at /mcp), so nothing else has to run here. The check compares every number and time in the reply
-with what the tools returned. A reply with one that is not there goes back to the model once; if that does not help, the rider
-gets the tool's own sentence. So a made-up time cannot get through, whatever the model does.
+The tools live on the site (helper.py, served at /mcp), so nothing else has to run here. A small model puts words in people's mouths, in both
+directions, and both are compared with what was really said:
+
+  on the way in    a stop, a bus or a direction the rider never named is not looked up. Two buses at one stop are looked up together, so that
+                   the site does the comparing.
+  on the way out   every number and time in the reply has to be in what the tools returned. A reply with one that is not goes back to the model
+                   once; if that does not help, the rider gets the tool's own sentence. So a made-up time cannot get through, whatever the model does.
 
 Two models fit behind the same graph: `claude` (needs ANTHROPIC_API_KEY) and `local`, any tool-calling model in Ollama (qwen2.5:7b unless
 told otherwise: free, no account). `auto` takes Claude when there is a key. bench/agent_eval.py measures the local one.
@@ -24,6 +28,8 @@ import sys
 import time
 from typing import TypedDict
 
+from .names import COMPASS, FILLER, near1, says_place, tokens
+
 URL = os.environ.get("GHOSTBUS_URL", "https://ghost-bus-one.vercel.app")
 MODEL = os.environ.get("GHOSTBUS_CLAUDE_MODEL", "claude-opus-5-6")
 LOCAL_MODEL = os.environ.get("GHOSTBUS_LOCAL_MODEL", "qwen2.5:7b")
@@ -34,8 +40,8 @@ MAX_TURNS = 6
 LOST = "I can't tell that from Metro's live data."
 SYSTEM = """You help people in Seattle who are waiting for a bus. {about}
 
-- Look it up with a tool before you say anything about a bus. Give the tool the stop and the direction the way the rider said them.
-- Start with exactly what was asked: yes or no, the minutes, the time, the count or the route. Then at most two short sentences: someone is standing at a stop.
+- Look it up with a tool before you say anything about a bus. Give the tool the rider's own words, and never a stop, a direction or a time they did not say.
+- Start with exactly what was asked: yes or no, the minutes, the time, the count or the route. Then at most one or two short sentences more.
 - If the tool says it can't tell, or can't find something, say so. Never fill the gap yourself.
 - What the tools don't cover (light rail, trains, ferries, fares, lost things, how late a bus will be on another day) you don't know: say that in one sentence."""
 
@@ -56,7 +62,7 @@ class State(TypedDict):
     caught: list        # the made-up numbers it found
 
 
-# ---------------------------------------------------------------- the check
+# ---------------------------------------------------------------- the checks
 WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
 
 
@@ -75,6 +81,47 @@ def made_up(reply: str, sources: list[str]) -> list[str]:
     have = set().union(*map(numbers, sources))
     have |= {x[:-2] for x in have if x.endswith(("am", "pm"))}  # "5:42" is still that time
     return sorted(numbers(reply) - have)
+
+
+# Words an assistant may add to a rider's: they change nothing about which bus or which stop is meant.
+FREE = {"route": set("the bus line route rapidride or vs and any all every".split()),
+        "stop": FILLER | set("ave st rd blvd dr pl hwy pkwy ct ln sq n s e w ne nw se sw sta ctr tc transit bay to toward towards heading".split())}
+
+
+def unsaid(key: str, value, question: str) -> list[str]:
+    """The words of a tool's argument that are nowhere in the question. "3rd Ave & Pike St" for "third and pike" is fine, "northbound" for nothing is not."""
+    if key != "route" and says_place(question, str(value)):
+        return []
+    plain = lambda t: tokens(re.sub(r"[a-z]+", lambda m: WORDS.get(m[0], m[0]), t.lower()))
+    said, number = plain(question), lambda w: re.sub(r"(?<=\d)(st|nd|rd|th)$", "", w)
+    going = {COMPASS[m[1][0]] for m in re.finditer(r"\b((?:north|south|east|west)(?:bound|(?= *(?:on|from|at|to|toward|along)\b| *[,.?!]| *$))|[nsew]b)\b", question.lower())}  # "going north on Aurora", not "to North Bend"
+    same = lambda w, x: number(w) == number(x) or (min(len(w), len(x)) > 2 and not (w + x).isdigit() and (w.startswith(x) or x.startswith(w) or (len(w) > 4 and near1(w, x))))
+    return [w for w in plain(str(value)) if w not in FREE.get(key, FREE["stop"]) and not (COMPASS[w] in going if re.fullmatch(r"\w+bound|[nsew]b", w) and w in COMPASS else any(same(w, x) for x in said))]
+
+
+def from_the_rider(calls: list, question: str) -> list[tuple]:
+    """[(call, the arguments to look up, or None, what to tell the model instead)]: only what the rider said, and one look for two buses at one stop."""
+    out, first = [], {}
+    for c in calls:
+        args, no = {k: v for k, v in c["input"].items() if v not in (None, "", [])}, None
+        for k in [k for k in args if k not in ("stop", "route", "day")]:
+            if unsaid(k, args[k], question):
+                del args[k]  # it can do without: the tool then tells about both directions, or about right now
+        for k in ("stop", "route"):
+            if k in args and (new := unsaid(k, args[k], question)):
+                no = f'The rider never said "{" ".join(new)}". Call the tool again with the {k} they named, in their own words. If they named none, ask them which {k}.'
+        key = c["name"], " ".join(tokens(str(args.get("stop", ""))))
+        if not no and c["name"] == "next_bus" and key in first:
+            a = first[key]
+            if str(args.get("route")) not in str(a.get("route")).split(" or "):
+                a["route"] = f"{a.get('route')} or {args.get('route')}"
+            if a.get("toward") != args.get("toward"):
+                a.pop("toward", None)
+            no = "Looked up together with the other bus: see that answer."
+        elif not no:
+            first[key] = args
+        out.append((c, None if no else args, no))
+    return out
 
 
 # ---------------------------------------------------------------- the models
@@ -158,8 +205,12 @@ def graph(llm, use, question: str):
         return {"messages": messages, "final": text, "calls": calls, "turns": s["turns"] + 1}
 
     async def tools(s: State) -> dict:
-        done = [(c, *await use(c["name"], c["input"])) for c in s["calls"]]
-        return {"messages": llm.results(s["messages"], done), "seen": s["seen"] + [out for _, out, _ in done], "calls": []}
+        done, seen = [], []
+        for c, args, no in from_the_rider(s["calls"], question):
+            out, bad = (no, not no.startswith("Looked")) if args is None else await use(c["name"], args)
+            done.append((c, out, bad))
+            seen += [out] * (args is not None)
+        return {"messages": llm.results(s["messages"], done), "seen": s["seen"] + seen, "calls": []}
 
     async def check(s: State) -> dict:
         wrong = made_up(s["final"], [question, *s["seen"]])

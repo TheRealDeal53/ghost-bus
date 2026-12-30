@@ -64,6 +64,7 @@ def test_what_people_call_a_bus(N):
     for said, want in {"the 7": "7", "route 7": "7", "RapidRide E": "E Line", "e line": "E Line", "E": "E Line", "7 toward downtown": "7", "bus 44": "44", "999": None, "": None}.items():
         assert N.route(said) == want, said
     assert N.routes_in("7 or 14") == (["7", "14"], []) and N.routes_in("the 7, 14 and 999") == (["7", "14"], ["999"]) and N.routes_in("7 vs E Line")[0] == ["7", "E Line"]
+    assert len(N.routes_in("the streetcar")[0]) == 2 and N.routes_in("streetcar", "Westlake & Mercer")[0] == N.routes_in("Lake Union Streetcar")[0] == ["South Lake Union Streetcar"]
 
 
 def test_which_way(N):
@@ -184,6 +185,9 @@ def test_it_says_what_it_does_not_know(w):
             H.call("next_bus", bad)
     with pytest.raises(w.api.helper.Unclear):
         H.call("timetable", {"stop": "3rd and pike", "route": "7", "day": "someday"})
+    for name, a in (("line_status", {"route": "7", "when": "next Tuesday morning"}), ("next_bus", {"stop": "3rd and pike", "route": "7", "due": "tomorrow at 8"})):
+        assert no(name, **a).startswith("Nobody can know yet")                                 # another day is not the same as now
+    assert H.call("line_status", {"route": "7", "when": "right now"})["answer"].startswith("Right now the 7 has")
     r = H.call("next_bus", {"stop": "3rd and pike", "route": "7 or 999"})
     assert 'no bus called "999"' in r["answer"] and r["buses"]
 
@@ -286,7 +290,7 @@ class Script:
         return messages + [{"role": "tool", "content": out} for _, out, _ in done]
 
 
-def talk(*turns, result='{"answer": "The next 7 is coming in about 12 min, at 5:42 PM.", "buses": [{"minutes": 12, "minutes_late": 4}]}', question="when is the 7?"):
+def talk(*turns, result='{"answer": "The next 7 is coming in about 12 min, at 5:42 PM.", "buses": [{"minutes": 12, "minutes_late": 4}]}', question="when is the 7 at 3rd and pike?"):
     m = Script(*turns)
 
     async def use(name, args):
@@ -296,7 +300,7 @@ def talk(*turns, result='{"answer": "The next 7 is coming in about 12 min, at 5:
 
 
 def test_a_made_up_time_never_reaches_the_rider():
-    look = ("next_bus", {"stop": "x"})
+    look = ("next_bus", {"stop": "3rd and pike", "route": "7"})
     s, _ = talk(look, "In 12 minutes, at 5:42 PM. It is 4 min late.")
     assert s["final"].startswith("In 12 minutes") and not s["returned"]
     s, m = talk(look, "In 9 minutes, at 5:42 PM.", "In 12 minutes.")
@@ -308,7 +312,7 @@ def test_a_made_up_time_never_reaches_the_rider():
 
 
 def test_it_has_to_look_things_up():
-    s, m = talk("The 7 comes every 10 minutes.", ("next_bus", {"stop": "x"}), "In 12 minutes.")
+    s, m = talk("The 7 comes every 10 minutes.", ("next_bus", {"stop": "3rd and pike", "route": "7"}), "In 12 minutes.")
     assert s["final"] == "In 12 minutes." and "not looked anything up" in m.heard[1]
     s, _ = talk("Ask the lost and found.", "I can't help with lost things.")
     assert s["final"] == "I can't help with lost things."                                     # nothing to look up is a fine answer, once checked
@@ -316,6 +320,26 @@ def test_it_has_to_look_things_up():
     assert s["final"] == agent.LOST                                                           # but never a number out of thin air
     s, _ = talk(*[("nope", {})] * agent.MAX_TURNS, "Sorry.")
     assert s["turns"] <= agent.MAX_TURNS + 1
+
+
+def test_only_what_the_rider_said_is_looked_up():
+    """A small model adds a direction nobody mentioned, or copies a stop out of its instructions."""
+    for key, value, question, new in [
+        ("toward", "northbound", "I want the next 215 to North Bend from Fairway and Ridge", True), ("toward", "northbound", "the 345 to Northgate Station", True), ("toward", "southbound", "the 7 going south on Rainier", False),
+        ("toward", "SB", "the 7 southbound", False), ("toward", "downtown", "the 3 to Downtown Seattle", False), ("toward", "University District", "the 44 to the u district", False), ("toward", "Rainier Beach", "the 7 at 3rd and pike", True),
+        ("stop", "3rd and Pike", "the 231 at Central and 3rd", True), ("stop", "3rd Ave & Pike St", "third and pike", False), ("stop", "University of Washington", "is the 44 at u dub late", False), ("stop", "Broadwy and Pine", "broadway & pine", False),
+        ("route", "7", "when is the seven at third", False), ("route", "2", "the 124 at 3rd", True), ("route", "RapidRide E Line", "rapid ride e at 85th", False), ("route", "E Line", "the 7 at 85th", True), ("route", "any", "what is next at 85th", False),
+        ("due", "26 min", "it says 26 minutes", False), ("due", "10 min", "is the 7 real", True), ("late_minutes", 5, "how many are 5 or more late", False), ("late_minutes", 10, "how many are late", True)]:
+        assert bool(agent.unsaid(key, value, question)) == new, (key, value, question)
+    call = lambda **a: agent.ToolCall(id="1", name="next_bus", input=a)
+    look = lambda q, *c: [(a, no) for _, a, no in agent.from_the_rider(list(c), q)]
+    assert look("is the 7 at pike and 3rd real?", call(route="7", stop="pike and 3rd", toward="northbound", due=None)) == [({"route": "7", "stop": "pike and 3rd"}, None)]
+    (a, no), = look("the 231 at Central and 3rd", call(route="231", stop="3rd and Pike"))
+    assert a is None and '"pike"' in no
+    two = look("the 124 or the 60 from stop 40873?", call(route="124", stop="40873"), call(route="60", stop="stop 40873"), call(route="60", stop="40873"))
+    assert two[0] == ({"route": "124 or 60", "stop": "40873"}, None) and all(a is None and "together" in no for a, no in two[1:])
+    s, m = talk(("next_bus", {"stop": "1st and Main", "route": "7"}), ("next_bus", {"stop": "3rd and pike", "route": "7"}), "In 12 minutes.")
+    assert s["final"] == "In 12 minutes." and "never said" in m.heard[1] and len(s["seen"]) == 1
 
 
 def test_numbers_are_read_the_way_people_write_them():
