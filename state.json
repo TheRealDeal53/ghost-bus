@@ -1,0 +1,99 @@
+{
+ "at": 1798621258,
+ "model": "2026-12-29",
+ "checks": 0,
+ "shortfall": 0.0,
+ "alarm_at": 4.0,
+ "since": null,
+ "drift": false,
+ "where": {
+  "Time of day": {
+   "Midday": {
+    "checks": 5,
+    "predictions": 8155,
+    "official_mae_min": 1.742,
+    "ours_mae_min": 1.475,
+    "better_pct": 15.3,
+    "in_range_pct": 81.4
+   },
+   "Afternoon": {
+    "checks": 3,
+    "predictions": 4452,
+    "official_mae_min": 1.65,
+    "ours_mae_min": 1.362,
+    "better_pct": 17.5,
+    "in_range_pct": 82.6
+   },
+   "Night": {
+    "checks": 4,
+    "predictions": 2194,
+    "official_mae_min": 1.584,
+    "ours_mae_min": 1.28,
+    "better_pct": 19.2,
+    "in_range_pct": 83.2
+   },
+   "Morning": {
+    "checks": 1,
+    "predictions": 2226,
+    "official_mae_min": 1.759,
+    "ours_mae_min": 1.529,
+    "better_pct": 13.1,
+    "in_range_pct": 84.6
+   }
+  },
+  "Day": {
+   "Weekend": {
+    "checks": 7,
+    "predictions": 7919,
+    "official_mae_min": 1.635,
+    "ours_mae_min": 1.402,
+    "better_pct": 14.3,
+    "in_range_pct": 81.7
+   },
+   "Monday to Friday": {
+    "checks": 6,
+    "predictions": 9108,
+    "official_mae_min": 1.757,
+    "ours_mae_min": 1.45,
+    "better_pct": 17.5,
+    "in_range_pct": 82.9
+   }
+  },
+  "Weather": {
+   "Dry": {
+    "checks": 10,
+    "predictions": 14046,
+    "official_mae_min": 1.693,
+    "ours_mae_min": 1.43,
+    "better_pct": 15.5,
+    "in_range_pct": 82.4
+   },
+   "Rain or snow": {
+    "checks": 3,
+    "predictions": 2981,
+    "official_mae_min": 1.736,
+    "ours_mae_min": 1.416,
+    "better_pct": 18.4,
+    "in_range_pct": 81.9
+   }
+  }
+ },
+ "weak_routes": [],
+ "riders": {
+  "reports": 0,
+  "trips": 0,
+  "split": 0,
+  "we_said_no": {
+   "right": 0,
+   "of": 0
+  },
+  "we_said_yes": {
+   "right": 0,
+   "of": 0
+  },
+  "never_on_gps_and_did_not_come": {
+   "right": 0,
+   "of": 0
+  }
+ }
+}
