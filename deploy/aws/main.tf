@@ -2,7 +2,7 @@
 #   recorder.tf   feeds -> S3, twice a minute, packed every hour
 #   site.tf       the same site as ghost-bus-one.vercel.app, as a container that starts when someone visits
 #   watch.tf      emails when recording stops, the site fails or the bill grows
-# deploy.sh puts it up, README.md says what it costs, test.sh tries all of it without an AWS account.
+# deploy.sh puts it up, cost.py says what it costs a month, test.py tries it without an AWS account. How to use it: docs/DEPLOY.md, part E.
 terraform {
   required_version = ">= 1.10"
   required_providers {

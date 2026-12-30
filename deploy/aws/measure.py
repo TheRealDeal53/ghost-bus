@@ -17,7 +17,7 @@ ROOT, S3 = Path(__file__).resolve().parents[2], f"http://host.docker.internal:{o
 RIE = "https://github.com/aws/aws-lambda-runtime-interface-emulator/releases/latest/download/aws-lambda-rie-arm64"  # Amazon's stand-in for the service around a container
 KNOWN = {  # measured elsewhere, needed for the price
     "archive": {"gb_a_day": 0.126, "times_smaller_than_gzip": 5.1, "from": "49 fully recorded hours of December 2026 (1,469 MB as gzip files), packed by recorder.py; seven hours of the day were never recorded and count like the nearest one"},
-    "visit": {"requests": 44, "from": "a browser on the live site for 3 minutes: 13 files, 4 answers, then 3 more every 20 seconds. As if CloudFront had kept none of them"}}
+    "visit": {"requests": 44, "kb": 520, "from": "a browser on the live site for 3 minutes: 13 files, 4 answers, then 3 more every 20 seconds. As if CloudFront had kept none of them"}}
 sh = lambda *a: subprocess.run(a, check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -72,7 +72,7 @@ def measure(check, polls: int = 120) -> None:
     for _ in range(polls):
         t = time.time()
         got.append(poll({}))
-        time.sleep(max(0, 5 - (time.time() - t)))
+        time.sleep(max(0, 3 - (time.time() - t)))
     ms = poll.billed()
     use["poll"] = {"memory_mb": 256, "ms": statistics.median(ms), "ms_p95": sorted(ms)[int(.95 * (len(ms) - 1))], "peak_mb": max(g["peak_mb"] for g in got), "bytes": round(statistics.mean(g["bytes"] for g in got)), "polls": len(got), "local_time": time.strftime("%H:%M", time.localtime())}
     check("a poll fits in 256 MB and in its 25 seconds", max(ms) < 25_000 and use["poll"]["peak_mb"] < 256, use["poll"])
@@ -104,8 +104,8 @@ def measure(check, polls: int = 120) -> None:
     fresh = site(visit("/api/arrivals?stop_id=575"))
     first_ms, d = site.ms, json.loads(text(fresh))
     check("with live answers", fresh["statusCode"] == 200 and d["feed_age_s"] < 300, f"{d['stop']}: {len(d['arrivals'])} buses, {first_ms:.0f} ms with fetching the feeds")
-    look = site({"from": "look"})
-    check("the scheduler's event takes a look at the buses, and the next one sees it", json.loads(text(look))["look"].startswith("looked") and json.loads(text(site({"from": "look"})))["look"] == "already there" and any(k.startswith("state/look-") for k in keys("state/")), keys("state/"))
+    look = [r if "body" not in r else json.loads(text(r)) for r in (site({"from": "look"}), site({"from": "look"}))]  # no web request, so the adapter hands back the bare answer
+    check("the scheduler's event takes a look at the buses, and the next one sees it", str(look[0].get("look")).startswith("looked") and look[1].get("look") == "already there" and any(k.startswith("state/look-") for k in keys("state/")), (look, keys("state/")))
     mcp = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
     ask = site(visit("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "line_status", "arguments": {}, "_meta": mcp}}, **{"mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "line_status"}))
     check("and AI assistants are answered too", ask["statusCode"] == 200 and "buses on GPS" in text(ask))
