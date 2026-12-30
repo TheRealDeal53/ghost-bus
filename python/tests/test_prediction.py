@@ -111,11 +111,12 @@ def test_served_predictions_from_feed_bytes_to_json(w):
     assert {x[0] for x in d["predictions"]} == set(trips)
 
 
-def test_the_model_still_beats_the_official_time_on_a_day_it_never_saw():
-    """508 real trips from the afternoon of 26 Dec 2026, one prediction per trip and distance, with when the bus really came."""
+def test_the_model_still_beats_the_official_time_on_buses_it_never_saw():
+    """208 real trips from after 22:47 on 29 Dec 2026, when the model's training data ends. None of them was in it. One prediction per
+    trip and distance, with when the bus really came."""
     z = np.load(Path(__file__).parent / "fixtures" / "unseen_day.npz")
     m = np.load(SITE / "data" / "nowcast.npz")
-    assert "20261226" not in json.loads(str(m["info"]))["trained_on"], "the fixture is no longer unseen: replace it with a newer day"
+    assert max(json.loads(str(m["info"]))["trained_on"]) == "20261229" and z["t0"].min() > 1798613199, "the buses are no longer unseen: replace them with newer ones"
     part = lambda n: {k.split(".")[1]: m[k] for k in m.files if k.startswith(n + ".")}
     X, y, h = z["X"], z["late_min"], z["minutes_ahead"]
     c = predict(part("point"), X)

@@ -38,7 +38,7 @@ def look_at_buses(now: float) -> None:
     from vercel.cache import get_cache
 
     def positions() -> bytes:
-        with urllib.request.urlopen(urllib.request.Request(VP_URL, headers={"User-Agent": "ghostbus-watch/1.0"}), timeout=10) as r:
+        with urllib.request.urlopen(urllib.request.Request(VP_URL, headers={"User-Agent": "transit-reliability/2.0"}), timeout=10) as r:
             return r.read()
     try:
         log("info", "look", result=looks.take(get_cache(namespace="ghostbus"), positions, now))

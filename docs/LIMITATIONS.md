@@ -1,8 +1,13 @@
 # Known limitations
 
-* **One full test day** for routes and alerts, and most of a second one for arrivals. One agency, no snow or major events. Live scoring is scheduled for
-  every 3 hours; GitHub has started it by itself since Dec 27, 2026, but less often than that. It needs 14–30 days before its numbers mean much.
-* **Ghost precision rests on 53 flagged trips** (26 on the two held-out days), and a bus with a dead GPS unit counts as a ghost.
+* **Seven days of buses, all in December**, one agency, no snow or major events. Arrival times were tested on one full day (Dec 29), alerts on two. Live scoring runs
+  every 3 hours and needs 14–30 days before its numbers mean much.
+* **The missing-bus model has had no clean test yet.** Dec 28 and 29 were looked at while it was being designed, so its figures come from judging each of the seven days with a model made from
+  the other six. It was frozen on Dec 29 at 11:31 pm; days after that are its test.
+* **Missing buses are rare:** 127 in 22,442 trips, in 60 chains. 86 % right could be anywhere from 76 to 93 %.
+* **GPS cannot prove a bus did not come.** Lines that rarely report are never judged, and a silent bus that was assigned counts as a GPS fault. The page asks riders whether their bus came, which would settle it, but there
+  are no reports yet.
+* **How full a bus is** is shown only when the agency says it is filling up. "Empty" is sent for buses that are not, so it is never shown.
 * **Alerts need the push services of Apple, Google or Mozilla**, and on iPhone the site must first be added to the Home Screen. The alert job
   may start up to 15 min late on the free plan, so it is scheduled 35 min before the bus.
 * **The one-container version has no phone alerts** (they use Vercel's scheduler), and the Render button has not been tried on Render itself.

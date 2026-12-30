@@ -182,6 +182,9 @@ def test_rider_reports_are_checked_kept_and_read_back(w, monkeypatch):
             assert sorted((x["id"], x["came"]) for x in r) == [("0123456789abcdef", True), ("f" * 16, False)]
         assert r[0]["route"] == t.route_name and r[0]["gps_today"] is True
         assert set(r[0]) == {*ok, "at", "route", "gps_today", "status_now"}  # nothing about who sent it
+        probe = "00000000deadbeef"                                          # the check after a deploy: kept, but never counted as a rider
+        assert post(id=probe) == 204 and len(w.get("/api/reports")["reports"]) == 2
+        assert [x["id"] for x in w.get(f"/api/reports?probe={probe}")["reports"]] == [probe]
         assert [post(id=f"{k:016x}") for k in range(40)].count(429) >= 10   # nobody can fill the queue
         server.should_exit = True
         th.join(5)

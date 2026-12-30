@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => n == null ? "–" : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
-const HISTORY = "https://raw.githubusercontent.com/TheRealDeal53/ghost-bus/metrics/history.jsonl";
+const METRICS = "https://raw.githubusercontent.com/TheRealDeal53/ghost-bus/metrics/", HISTORY = `${METRICS}history.jsonl`;
 const when = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric" });
 const table = (h, rows) => `<table><thead><tr>${h.map((x, i) => `<th${i ? ' class="num"' : ""}>${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x, i) => `<td${i ? ' class="num"' : ""}>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
@@ -71,6 +71,17 @@ async function history() {
   $("tbl").innerHTML = rows.length ? table(["Run", "Scored", "Ours (min)", "Official (min)", "In range", "p50 / p95 / p99 ms", "Feed age p95", "Repeated reports", "Errors"], [...rows].reverse().slice(0, 60).map((r) =>
     [when(r.t), `${fmt(r.scored)} of ${fmt(r.predictions)}`, fmt(r.ours_mae_min, 2), fmt(r.official_mae_min, 2), r.range_coverage_pct == null ? "–" : `${fmt(r.range_coverage_pct, 1)}%`, `${fmt(r.origin_ms.p50)} / ${fmt(r.origin_ms.p95)} / ${fmt(r.origin_ms.p99)}`, `${fmt(r.feed_age_s.p95)} s`, `${fmt(r.duplicate_pct, 1)}%`, `${r.errors} of ${r.requests}`])) : '<p class="empty">No measurements yet.</p>';
 }
+async function model() {  // what python/ghostbus/drift.py and refresh.py made of the live checks
+  let s; try { const r = await fetch(`${METRICS}state.json`); if (!r.ok) return; s = await r.json(); } catch { return; }
+  let last = null; try { const r = await fetch(`${METRICS}retrains.jsonl`); if (r.ok) last = JSON.parse((await r.text()).trim().split("\n").at(-1)); } catch { /* never retrained */ }
+  $("holding").textContent = `${s.drift ? `No. Since ${when(s.since)} it has done worse than in its exam, so a new one is being trained.` : s.checks ? "Yes." : "Too early to say: this model has just gone live."} Every 3 hours the model's error is compared with the official feed's on the same buses. Shortfalls add up, and at ${s.alarm_at} a retrain starts. Now: ${s.shortfall}, after ${fmt(s.checks)} ${s.checks === 1 ? "check" : "checks"}.${last ? ` Last retrain, ${when(last.at)}: ${last.keep_new ? `the new model was ${last.better_pct}% better and replaces the old one` : last.better_ci ? "the new model was not clearly better, so the old one stayed" : `not enough recordings yet (${last.recordings})`}.` : ""}`;
+  const all = Object.assign({}, ...Object.values(s.where)), rows = [["Morning", "6 to 10 AM"], ["Midday", "10 AM to 3 PM"], ["Afternoon", "3 to 8 PM"], ["Night", "8 PM to 6 AM"], ["Monday to Friday"], ["Weekend"], ["Dry"], ["Rain or snow"]].filter(([k]) => all[k]);
+  $("where").innerHTML = table(["When", "Predictions", "Official (min)", "Ghost Bus (min)", "Better by", "In range"], rows.map(([k, note]) => { const v = all[k];
+    return [`${k}${note ? ` <span class="muted">${note}</span>` : ""}`, fmt(v.predictions), fmt(v.official_mae_min, 2), fmt(v.ours_mae_min, 2), `${fmt(v.better_pct, 1)}%`, `${fmt(v.in_range_pct, 1)}%`]; }));
+  $("weak").textContent = s.weak_routes.length ? `No better than the official time in the last 4 weeks: ${s.weak_routes.map((r) => r.route).join(", ")}.` : "No line with enough checks did worse than the official time in the last 4 weeks.";
+  const r = s.riders, part = (x) => `${x.right} of ${x.of}`;
+  if (r.reports) $("riders").textContent = `${fmt(r.reports)} ${r.reports === 1 ? "report" : "reports"} about ${fmt(r.trips)} ${r.trips === 1 ? "bus" : "buses"}. When we said "probably not coming", ${part(r.we_said_no)} really did not come. When we said "yes", ${part(r.we_said_yes)} came. Of the buses never seen on GPS, ${part(r.never_on_gps_and_did_not_come)} did not come.`;
+}
 async function measured() {
   try {
     const r = await (await fetch("/results.json")).json(), f = r.forecast;
@@ -91,4 +102,4 @@ async function measured() {
       ["Agency sends NaN or 0,0 coordinates, or an older file", "ignored"]].map(([a, b]) => [esc(a), `<span style="white-space:normal">${esc(b)}</span>`]));
   } catch { $("hor").innerHTML = '<p class="err">Could not load the results. Reload the page to try again.</p>'; }
 }
-live(); errors(); history(); measured(); setInterval(() => { if (!document.hidden) live(); }, 15000);
+live(); errors(); history(); model(); measured(); setInterval(() => { if (!document.hidden) live(); }, 15000);

@@ -151,7 +151,7 @@ _last_report: dict[str, int] = {}
 def _fetch(url: str) -> bytes:
     for attempt in (0, 1):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "ghostbus-live/2.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "transit-reliability/2.0"})
             with urllib.request.urlopen(req, timeout=6) as r:
                 return r.read()
         except Exception:
@@ -747,8 +747,9 @@ def report(body: Report):
 
 
 @app.get("/api/reports")
-def reports():
-    """Every report of the last 7 days, as sent. Reading them removes nothing."""
+def reports(probe: str = Query("", max_length=16)):
+    """Every report of the last 7 days, as sent. Reading them removes nothing. An id that begins with eight zeros is scripts/smoke.py
+    checking after a deploy that a report really is kept: never listed as a rider's, only for ?probe=<id>."""
     out, q = {}, report_queue()
     if q is not None:
         group = f"read-{secrets.token_hex(6)}"  # a new reader starts at the oldest message still kept
@@ -756,7 +757,7 @@ def reports():
             got = [d.accept().payload for d in q.poll(REPORTS, group, limit=10)]  # accepted, never acknowledged
             if not got:
                 break
-            out |= {r["id"]: r for r in got}
+            out |= {r["id"]: r for r in got if (r["id"] == probe if probe else not r["id"].startswith("0" * 8))}
     return cached({"days": REPORT_DAYS, "reports": sorted(out.values(), key=lambda r: r["at"])}, s_maxage=600)
 
 

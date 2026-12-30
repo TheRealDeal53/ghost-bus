@@ -30,8 +30,8 @@ Everything in this repository. `docker compose up` starts the Kafka part; the pu
 `deploy/vercel/` is the public web app: static pages plus a FastAPI function on Vercel's Python runtime.
 
 * **Live endpoints** read KCM's GTFS-realtime feeds on demand, predict arrivals, and classify every trip the
-  official feed is predicting: tracked, upcoming, late start (its bus is still on an earlier trip), canceled, or
-  **likely ghost** ([the rule and how often it is right](RESULTS.md)). The feed is cached for 20 s per instance and at the CDN, so traffic never multiplies
+  official feed is predicting: tracked, upcoming, late start (its bus is still on an earlier trip), overdue, untracked (its line rarely sends GPS), canceled, or
+  **likely ghost** ([the model and how often it is right](RESULTS.md)). The feed is cached for 20 s per instance and at the CDN, so traffic never multiplies
   requests to the agency. If the agency's feed fails, the last good data is shown and labelled stale, predictions
   stop after 3 min, and after 10 min the site says the feed is down.
 * **`/api/query`** runs GhostQL (SELECT and EXPLAIN only) over an archived snapshot with `libghostdb.so`,
@@ -88,7 +88,9 @@ engine read no segment ids from MANIFEST and served only the WAL (213K of 541K r
 | Ingest | `python/ghostbus/{archive,ingest,pipeline}.py` | 30 s polling, Kafka (KRaft) with raw protobuf, at-least-once consumer with idempotent dedupe |
 | Lake + warehouse | `python/ghostbus/lake.py`, `analytics/` | Archive → partitioned Parquet; dbt over DuckDB: staging, gaps-and-islands coverage, trip outcomes, ghost marts, feed health |
 | Geospatial | `python/ghostbus/{geo,geomatch}.py` | Online windowed map-matcher; PostGIS spatial joins and snapping, GeoPandas/Shapely cross-check |
-| Live prediction | `python/ghostbus/{nowcast,nowcast_data,nowcast_train,trees,schedpack}.py` | Single-poll features, point + conformal quantile trees, numpy-only inference, 1.5 MB packed schedule |
+| Live prediction | `python/ghostbus/{nowcast,nowcast_data,nowcast_train,trees,schedpack}.py` | Single-poll features, what past days showed about each line, stop and stretch of road, point + conformal quantile trees, numpy-only inference, 1.5 MB packed schedule |
+| Missing buses | `python/ghostbus/{noshow,noshow_train,looks}.py` | Will a bus come at all? A table and small trees over the bus's other trips today, with a shared memory of who has been seen |
+| Model upkeep | `python/ghostbus/{drift,refresh}.py`, `scripts/{monitor,reports}.py` | Accuracy by line, hour, weekday and weather; an alarm when the live model slips; a retrain that has to win an exam; what riders report |
 | Prediction (replay) | `python/ghostbus/{predict,gbm,forecast}.py` | Kalman lateness filter; XGBoost correction with rolling-origin validation and SHAP; TF/Keras residual exported to ONNX |
 | Reproducibility | `python/ghostbus/asof.py` | Rebuild any route as it was at a past time from the raw archive |
 | Cameras | `python/ghostbus/{cameras,detect}.py` | Haar face/plate blur before disk; torchvision Faster R-CNN; stationary-vehicle tracking |

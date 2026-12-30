@@ -12,13 +12,21 @@ as soon as the bus finishes it. For those the arrival is when the bus's GPS firs
 measured against the agency's time on the buses that have both, `gps_vs_agency_s`). Whatever is still unknown is counted,
 with the reason: leaving out late buses would flatter both sides.
 
-  python scripts/monitor.py https://ghost-bus-one.vercel.app out_dir [--minutes 45]
+Then it says where the site is weakest (line, time of day, weekday, weather) and whether the live model has slipped
+(python/ghostbus/drift.py), and collects what riders reported (reports.py).
+
+  python scripts/monitor.py https://ghost-bus-one.vercel.app out_dir [--minutes 45] [--raw DIR]
+
+--raw keeps the feed files it read, laid out like the archive, for python -m ghostbus.nowcast_data --session.
 """
 import argparse
+import gzip
 import json
 import math
 import random
+import re
 import statistics
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -30,8 +38,14 @@ from zoneinfo import ZoneInfo
 
 from google.transit import gtfs_realtime_pb2 as rt
 
+import reports
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+from ghostbus import drift  # noqa: E402
+
 FEED = "https://s3.amazonaws.com/kcm-alerts-realtime-prod/"
-UA = {"User-Agent": "ghostbus-monitor/2.0"}
+WEATHER = "https://api.weather.gov/stations/KBFI/observations"  # Boeing Field, the middle of the area. The US weather service asks for no key
+UA = {"User-Agent": "transit-accuracy-monitor/3.0"}
 TZ = ZoneInfo("America/Los_Angeles")
 NEAR_M = 60
 ALERTS = ("canceled", "missing", "not_left", "late", "early")
@@ -51,6 +65,20 @@ def pct(v, q):
 
 def metres(a, b):
     return 111_132 * math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(47.6)))
+
+
+def conditions(t):
+    """When this was and what the weather was like: {hour, weekday, weather, wet, temp_c}. Weather goes back about a week."""
+    d = datetime.fromtimestamp(t, TZ)
+    out = {"hour": d.hour, "weekday": d.weekday()}
+    try:
+        iso = lambda x: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(x))
+        seen = json.loads(fetch(f"{WEATHER}?start={iso(t - 5400)}&end={iso(t + 3600)}")[0])["features"]
+        p = min((f["properties"] for f in seen if f["properties"]["textDescription"]), key=lambda p: abs(datetime.fromisoformat(p["timestamp"]).timestamp() - t))
+        out |= {"weather": p["textDescription"], "wet": bool(re.search("rain|drizzle|shower|snow|sleet|ice|hail|storm", p["textDescription"], re.I)), "temp_c": p["temperature"]["value"]}
+    except Exception as e:
+        print("weather:", type(e).__name__, e, flush=True)
+    return out
 
 
 class Watcher:
@@ -198,6 +226,7 @@ def main():
     ap.add_argument("--minutes", type=float, default=45)
     ap.add_argument("--predict-minutes", type=float, default=9)
     ap.add_argument("--commuters", type=int, default=40)
+    ap.add_argument("--raw", type=Path, help="keep the feed files here")
     a = ap.parse_args()
     base, start = a.base.rstrip("/"), time.time()
     a.out.mkdir(exist_ok=True)
@@ -212,9 +241,15 @@ def main():
         t0 = time.time()
         try:
             vp, tu = rt.FeedMessage(), rt.FeedMessage()
-            vp.ParseFromString(fetch(FEED + "vehiclepositions.pb")[0])
-            tu.ParseFromString(fetch(FEED + "tripupdates.pb")[0])
+            raw = fetch(FEED + "vehiclepositions.pb")[0], fetch(FEED + "tripupdates.pb")[0]
+            vp.ParseFromString(raw[0])
+            tu.ParseFromString(raw[1])
             w.see(vp, tu, t0)
+            if a.raw:
+                d = a.raw / time.strftime("%Y%m%d", time.localtime(int(t0)))
+                d.mkdir(parents=True, exist_ok=True)
+                for name, b in zip(("vp", "tu"), raw):
+                    (d / f"{name}_{int(t0)}.pb.gz").write_bytes(gzip.compress(b, 6))
         except Exception as e:
             print("feed:", e, flush=True)
         for path, sink in (("/api/summary", edge), (f"/api/arrivals?stop_id=431&monitor={n}", origin)):  # cached, then uncached
@@ -244,7 +279,7 @@ def main():
     row = {"t": int(start), "v": 2, "minutes": a.minutes, "polls": n, "errors": errors, "requests": len(edge) + len(origin) + errors,
            "edge_ms": {f"p{q}": pct(edge, q) for q in (50, 95, 99)}, "origin_ms": {f"p{q}": pct(origin, q) for q in (50, 95, 99)},
            "feed_age_s": {"p50": pct(w.ages, 50), "p95": pct(w.ages, 95)}, "duplicate_pct": round(100 * w.dup / max(1, w.reports), 1),
-           "predictions": len(said), "scored": len(hit), "unresolved_pct": round(100 * (1 - len(hit) / max(1, len(said))), 1),
+           **conditions(start), "predictions": len(said), "scored": len(hit), "trips": len({k[:2] for _, _, k in hit}), "unresolved_pct": round(100 * (1 - len(hit) / max(1, len(said))), 1),
            "arrival_from": dict(Counter(s for t, s in found.values() if t is not None)), "unresolved_why": dict(Counter(s for t, s in found.values() if t is None)),
            "gps_vs_agency_s": {"n": len(both), "median": pct(both, 50), "within_30s_pct": round(100 * sum(abs(x) <= 30 for x in both) / max(1, len(both)))}}
     if len(hit) >= 20:
@@ -258,12 +293,17 @@ def main():
     row["ghosts"] = {"flagged": len(ghosts), "watched": len(g), "no_bus_came": sum(not any(x[0] == k for x in w.track) for k in g)}
     try:
         h = json.loads(fetch(base + "/api/health")[0])
-        row |= {"version": h["version"], "model": h["model"]["exported"], "unmatched_trips_pct": h["checks"]["schedule"]["unmatched_trips_pct"], "refresh_ms": h["refresh_ms"]}
+        row |= {"version": h["version"], "model": h["model"]["exported"], **{k: h["model"][k] for k in ("expected",) if k in h["model"]}, "unmatched_trips_pct": h["checks"]["schedule"]["unmatched_trips_pct"], "refresh_ms": h["refresh_ms"]}
         row["watch"] = {k: v for k, v in json.loads(fetch(base + "/api/commute/stats")[0]).items() if v}
     except Exception as e:
         row["health_error"] = str(e)
-    with open(a.out / "history.jsonl", "a") as f:
-        f.write(json.dumps(row, separators=(",", ":")) + "\n")
+    f = a.out / "history.jsonl"
+    rows = [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+    for r in rows:
+        if "wet" not in r and time.time() - r["t"] < 6 * 86400:  # checks from before this was kept, or when the weather service was down
+            r |= conditions(r["t"])
+    rows.append(row)
+    f.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
 
     # totals for each route since the first run, so every route's accuracy can be published once it has enough buses
     f = a.out / "routes.json"
@@ -272,8 +312,12 @@ def main():
         names = json.loads(fetch(base + "/api/archive")[0])["routes"]
     except Exception:
         names = {}
+    week = tot.setdefault("weeks", {}).setdefault("{0}-W{1:02}".format(*datetime.fromtimestamp(start, TZ).isocalendar()), {})
     for p, t, k in hit:
-        r = tot["routes"].setdefault(names.get(w.route_of.get(k[0]), w.route_of.get(k[0], "?")), {"n": 0, "official_s": 0, "ours_s": 0, "in_range": 0})
+        name = names.get(w.route_of.get(k[0]), w.route_of.get(k[0], "?"))
+        s = week.setdefault(name, [0, 0, 0, 0])
+        s[:] = [s[0] + 1, round(s[1] + abs(t - p[0])), round(s[2] + abs(t - p[1])), s[3] + (p[2] <= t <= p[3])]
+        r = tot["routes"].setdefault(name, {"n": 0, "official_s": 0, "ours_s": 0, "in_range": 0})
         r["n"] += 1
         r["official_s"] = round(r["official_s"] + abs(t - p[0]))
         r["ours_s"] = round(r["ours_s"] + abs(t - p[1]))
@@ -281,7 +325,17 @@ def main():
     tot["runs"] += 1
     tot["until"] = int(time.time())
     f.write_text(json.dumps(tot, separators=(",", ":")))
-    print(json.dumps(row, indent=1))
+
+    f = a.out / "reports.jsonl"
+    told = [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+    try:
+        told = reports.merge(told, json.loads(fetch(base + "/api/reports")[0])["reports"])
+        f.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in told))
+    except Exception as e:
+        print("reports:", e, flush=True)
+    state = {"at": int(time.time()), **drift.state(rows), "where": drift.by_condition(rows), "weak_routes": drift.weak_routes(tot["weeks"]), "riders": reports.score(told)}
+    (a.out / "state.json").write_text(json.dumps(state, indent=1))
+    print(json.dumps({"check": row, "state": state}, indent=1))
 
 
 if __name__ == "__main__":

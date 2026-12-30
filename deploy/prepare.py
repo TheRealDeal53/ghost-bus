@@ -75,7 +75,7 @@ results = {
     "forecast": {"test_day": now["test_day"], "at_10_min": now["test"]["agency_truth"]["10min"],
                  "rider_view": now["test"]["rider_view_10min"], "range_coverage_pct": now["test"]["range_80"]["coverage_pct"],
                  "by_horizon": [{k: h[k] for k in ("from", "to", "official_mae_min", "ours_mae_min")} for h in now["test"]["by_horizon"]],
-                 "prospective": {d: r["agency_truth"]["10min"] for d, r in now.get("prospective", {}).items()}},
+                 "prospective": {d: r["agency_truth"]["10min"] for d, r in now.get("prospective", {}).items() if r["model"]["exported"] == now["production_model"]["exported"]}},  # later days, scored by the model that is live now
     "ghost_study": {"ghosts": 75, "routes": 17, "observable_trips": 3867, "rate_pct": 1.9},
     "ghost_check": {"days": len(noshow["model"]["trained_on"]), "trips": noshow["held_out_days"]["model"]["trips"], "missing": noshow["held_out_days"]["model"]["no_shows"],
                     **{k: noshow["held_out_days"]["model"][v] for k, v in (("right", "right"), ("caught", "caught"), ("before_due", "caught_before_due"), ("within_5_min", "caught_within_5_min"))},

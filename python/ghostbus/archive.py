@@ -23,7 +23,7 @@ EVERY_S = {"al": 300}  # the others: every poll
 
 
 def fetch(url: str, timeout: float = 20.0) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "ghost-bus-archiver/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "transit-reliability/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 

@@ -12,15 +12,17 @@
 *Recorded from the live site on 26 December 2026, including a real ghost bus. [As a video](docs/demo.mp4), 35 seconds.*
 
 Transit apps keep counting down to buses that never show up. Type "7 3rd and pike" and Ghost Bus gives one answer, checked against live GPS: yes, no, or
-take the next one instead, and when to be at the stop. It can also warn your phone before you leave when your usual bus is missing or late.
+take the next one instead, and when to be at the stop. It often knows a bus is missing before it is due, and can warn your phone before you leave.
 
 | | |
 |---|---|
-| **13.7% less error** | than the agency's own arrival times, 10 minutes ahead (1.81 → 1.56 min, 5,025 trips on a day the model never saw; 16.4% on a second such day) |
+| **28.3% less error** | than the agency's own arrival times, 10 minutes ahead (1.77 → 1.27 min, 8,263 trips on a day the model never saw) |
+| **43% of missing buses** | found before they were even due, and 69% in all; 86% of the warnings were right (22,442 trips on seven days, each judged by a model that never saw it). The rule before found none early |
 | **5,000 riders at once** | simulated, on one server process: 95% of requests answered within 29 ms, down from 1.1 s |
 | **62× faster** | than indexed PostgreSQL at p95, on a time-series database written from scratch in C++20 (6.2× faster than DuckDB) |
 | **0 of 845,130 rows lost** | after killing the database 60 times while it was writing |
-| **84.5% of alerts right** | in a replay of 3,046 commutes; 20 of 26 buses called ghosts never appeared, over two test days |
+| **89.1% of alerts right** | in a replay of 10,043 commutes, and quiet for 94.7% of the buses that were fine |
+| **9 hours to notice** | that the live model has gone bad, with no false alarm in 300 simulated 40-day stretches. It then retrains itself, and keeps the new model only if it wins an exam |
 
 [How each number was measured](docs/RESULTS.md) · [What is not proven yet](docs/LIMITATIONS.md)
 
@@ -37,7 +39,7 @@ flowchart TD
     raw --> db[("GhostDB<br/>C++20 column store")]
     raw --> train["Train, then test<br/>on an unseen day"]
     match --> model["Predict arrival<br/>and a range"]
-    match --> ghost["Flag ghosts: overdue,<br/>never seen on GPS"]
+    match --> ghost["Will a bus come at all?<br/>its earlier trips tell"]
     train -. "model" .-> model
 
     db -. "query box" .-> site["<b>Website</b>"]
@@ -47,6 +49,7 @@ flowchart TD
     site --> push["Phone alerts<br/>(schedule + queue)"]
     site --> obs["Logs, grouped errors,<br/>uptime check"]
     site --> score["Independent score of<br/>what riders were told"]
+    score -. "retrain if it slips" .-> train
 ```
 
 [Every component, and which folder it is in](docs/ARCHITECTURE.md)
@@ -75,10 +78,11 @@ same tests, and neither is why it is fast.
 |---|---|---|---|
 | Our own column store | PostgreSQL, DuckDB | Knowing the shape of the data (one route per block, sorted by bus) is what lets most blocks be skipped. It also fits inside the website's own process | We own the bugs: hence `kill -9` tests, three sanitizers, and 1,800 queries compared with a brute-force answer |
 | Features from **one** feed snapshot | A server that tracks every bus | Any copy of the site can answer the first request it gets. The feed itself still carries each bus's last few stops | A little accuracy, and no memory of a bus that went silent, except a small shared list |
-| Trees run with numpy | XGBoost on the server | XGBoost needs SciPy too: a 42 MB download even without its GPU parts. The exported model is 0.65 MB and needs only numpy, and a test holds the two equal | Slower in bulk: 2,161 arrivals at once take about 0.1 s. One bus's next 12 stops take 0.5 ms |
+| Trees run with numpy | XGBoost on the server | XGBoost needs SciPy too: a 42 MB download even without its GPU parts. The exported model is 2.3 MB and needs only numpy, and a test holds the two equal | Slower in bulk: 1,814 arrivals at once take 44 ms. One bus's next 12 stops take 0.3 ms |
 | One request refreshes the feed, the rest get the last copy | Everyone waiting for it | p95 at 200 requests/s fell from 871 ms to 3 ms | A rider can see data a few seconds older |
 | Correct the agency's estimate | Predict from scratch | It is already within 1.8 minutes on average, 10 minutes ahead. The model only has to learn where it is usually wrong | We go down when their feed does, and say so |
-| A ghost rule that misses most ghosts | Flagging everything suspicious | A false "not coming" makes someone miss a real bus, which is worse than waiting | It caught 20 of 129 trips without GPS on two held-out days |
+| Warn only when a missing bus is more likely than not | Flagging everything suspicious | A false "not coming" makes someone miss a real bus, which is worse than waiting | 3 in 10 missing buses go unannounced, and lines that rarely send GPS are never judged |
+| A new model has to win an exam | Retraining on a timer | New data can make a model worse. It is replaced only if the new one is better beyond doubt on recordings neither has seen | A small real gain may be left on the table |
 | Schedule + queue for alerts | A database of users | No accounts, names or emails. A saved commute is a stop, a route, a time and the browser's push address, and turning alerts off deletes it | Tied to Vercel, and may start up to 15 minutes late, so it starts early |
 | Plain JavaScript | A framework | The first page needs no build step and no map until one is shown | More care needed by hand: hence tests in a real browser |
 
@@ -101,7 +105,8 @@ Every push runs all of this:
 
 * **Database:** 139,005 checks, three times: plain, with memory and undefined-behaviour checking, and with race detection. Some set a limit on how many blocks a query may read, so
   losing an optimisation fails the build even on a slow machine.
-* **Predictions:** each stage against a made-up agency whose true answer is known, and the shipped model against real trips from a day it never saw. If it stops beating the official time, the build fails.
+* **Predictions:** each stage against a made-up agency whose true answer is known, and the shipped model against real trips it never saw. If it stops beating the official time, the build fails.
+* **Monitoring:** a model that slips must be noticed, one bad check must not raise an alarm, and a retrain that is no better must be thrown away.
 * **Website:** the real pages in a real browser, including a ghost bus, a dead feed and a 320-pixel phone.
 * **Everything together:** the one-container site, and the full Kafka stack on live data.
 

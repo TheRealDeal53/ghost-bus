@@ -1,9 +1,12 @@
 name: Live accuracy monitor
-# Every 3 hours, for 45 minutes: score the deployed site's predictions, alerts and ghosts against what buses really did; keep the history on the `metrics` branch.
+# Every 3 hours, for 45 minutes: score the deployed site's predictions, alerts and ghosts against what buses really did, by line,
+# time, weekday and weather. The history is on the `metrics` branch. If the live model has slipped, ask for a retrain.
 on:
   schedule: [{cron: "23 */3 * * *"}]
   workflow_dispatch:
-permissions: {contents: write}
+    inputs:
+      minutes: {description: "how long to watch", default: "45"}
+permissions: {contents: write, actions: write}   # write its history; start retrain.yml
 concurrency: {group: monitor, cancel-in-progress: false}
 jobs:
   score:
@@ -13,15 +16,24 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
-      - run: pip install -q gtfs-realtime-bindings
+      - run: pip install -q gtfs-realtime-bindings numpy requests
       - name: Fetch history
         run: |
           mkdir out && cd out && git init -q -b metrics
           git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           git pull -q origin metrics || echo "first run"
-      - run: python scripts/monitor.py https://ghost-bus-one.vercel.app out
+      - run: python scripts/monitor.py https://ghost-bus-one.vercel.app out --raw raw --minutes ${{ inputs.minutes || 45 }}
       - name: Save history
         run: |
-          cd out && git add history.jsonl routes.json
+          cd out && git add .
           git -c user.name=TheRealDeal53 -c user.email=177897579+TheRealDeal53@users.noreply.github.com commit -qm "metrics $(date -u +%FT%H:%MZ)"
           git push -q origin metrics
+      - name: Turn the recording into training rows
+        run: PYTHONPATH=python python -m ghostbus.nowcast_data --session raw --out session_$(date +%s).npz
+      - uses: actions/upload-artifact@v7
+        with: {name: "session-${{ github.run_id }}", path: "session_*.npz", retention-days: 30, if-no-files-found: warn}
+      - name: Has the live model slipped?
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          jq '{model, checks, shortfall, alarm_at, drift, since}' out/state.json | tee -a $GITHUB_STEP_SUMMARY
+          if jq -e .drift out/state.json > /dev/null; then gh workflow run retrain.yml -f since=$(jq .since out/state.json); fi

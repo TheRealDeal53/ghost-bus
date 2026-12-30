@@ -61,12 +61,15 @@ docker run -d -p 54330:5432 -e POSTGRES_USER=ghost -e POSTGRES_PASSWORD=ghost -e
 ghostbus geomatch                                            # PostGIS map-matching
 ghostbus evaluate --save data/eval/full && ghostbus gbm      # replay + XGBoost/SHAP
 bench/run_full.sh                                            # vs PostgreSQL and DuckDB, about 20 min, plugged in
-for d in 20261201 20261202 20261214; do python -m ghostbus.nowcast_data --day $d; done; python -m ghostbus.nowcast_train
+for d in 20261201 20261202 20261214 20261226 20261227 20261228 20261229; do python -m ghostbus.nowcast_data --day $d; done; python -m ghostbus.nowcast_train
+python -m ghostbus.noshow_train                              # the missing-bus model, about 1 min
+python -m ghostbus.nowcast_train --score 20261230 && python -m ghostbus.noshow_train --score 20261230   # both frozen models on a later day
+python -m ghostbus.refresh --study                           # how fast a broken model is noticed, and what a refresh repairs, about 5 min
 python chaos/engine_crash.py; scripts/kafka.sh start && python chaos/ingest_crash.py            # kill -9 tests
 k6 run -e BASE=http://127.0.0.1:8790 -e OUT=raw.json bench/load.js && python bench/load_report.py raw.json
 python bench/before_after.py                                 # the code before each speed-up against today's, about 16 min; add site, riders or engine to run one
 python bench/live_path.py                                    # new feed file → fresh answers, and ingest speed, about 1 min
-python -m ghostbus.alerts_eval --rules                       # the first ghost rule against today's
+python -m ghostbus.alerts_eval --holdout && python -m ghostbus.alerts_eval && python -m ghostbus.alerts_eval --rules   # alerts, and every ghost rule the site has had
 python bench/rollup.py                                       # pandas vs PySpark vs DuckDB
 docker build --target profile -t ghostbus-profile .
 docker run --rm --privileged -v "$PWD/bench/gdb:/data/gdb:ro" -v "$PWD/data/profile:/out" ghostbus-profile
@@ -90,36 +93,11 @@ ghostbus detect --follow | holding --route 7 | agent "..." | mcp
 engine/build/ghostdb_shell data/ghostdb   # SQL shell (\help); one process owns a database at a time
 ```
 
-### GhostQL
-
-```sql
-EXPLAIN SELECT route, count(*), avg(delay), count_distinct(vehicle)
-FROM positions
-WHERE ts > now() - 2h AND delay > 5m AND route IN ('100001', '102615')
-GROUP BY route ORDER BY avg(delay) DESC LIMIT 10;
-```
-
-Table `positions(ts, vehicle, route, trip, lat, lon, speed, bearing, delay, stop_seq)`; `ts` in epoch
-ms, `delay` in seconds (durations such as `5m` are accepted). Filters are conjunctive, with
-`=, !=, <, <=, >, >=, BETWEEN, IN, NOT IN`.
-
-## GhostQL
-
-```sql
-EXPLAIN SELECT route, count(*), avg(delay), count_distinct(vehicle)
-FROM positions
-WHERE ts > now() - 2h AND delay > 5m AND route IN ('100001', '102615')
-GROUP BY route ORDER BY avg(delay) DESC LIMIT 10;
-```
-
-Table `positions(ts, vehicle, route, trip, lat, lon, speed, bearing, delay, stop_seq)`; `ts` in epoch
-ms, `delay` in seconds (durations such as `5m` are accepted). Filters are conjunctive, with
-`=, !=, <, <=, >, >=, BETWEEN, IN, NOT IN`.
-
-## Data and privacy
+### Data and privacy
 
 * Transit data: King County Metro public GTFS and GTFS-realtime feeds (no key).
 * Cameras: Seattle DOT public snapshots. Faces and licence plates are blurred in memory before an
   image is written; raw camera images are never stored.
+* Rider reports ("did your bus come?") hold the trip, the stop, the answer and the time. No name, account, address or device.
 * The agent sends only the rider's question and tool results to the model (none leave the machine
   with the local model).

@@ -41,6 +41,7 @@
 </section>
 
 <section><h2>What's underneath</h2><p class="sub">Two paths share one model. The live path answers riders from the latest feed. The archive path keeps a copy of the feed every 30 seconds, to teach the model and to test it on a day it never saw. The database below is filled from those same copies.</p>
+  <p class="sub">Every 3 hours a separate check scores the live site against what the buses really did. If the model slips, a new one is trained, and it's used only if it does better on buses neither has seen. <a href="/health">See how it's doing</a>.</p>
   <figure class="flow">
     <div class="lane"><b>Live</b><span>Metro's GPS feed</span><i></i><span>Match buses to trips</span><i></i><span>Predict, or call it a ghost</span><i></i><span class="end">This site and phone alerts</span></div>
     <div class="lane"><b>Archive</b><span>A copy every 30 s</span><i></i><span>Train on past days</span><i></i><span>Test on a day it never saw</span><i></i><span class="end">The model the live path uses</span></div>
@@ -55,7 +56,7 @@
 </section>
 
 <section><h2>What it can't do yet</h2>
-  <ul class="limits"><li>A bus with broken GPS looks the same as a bus that isn't there. Only someone at the stop can tell, so after your bus was due we ask if it came.</li><li>It still misses about a third of missing buses. It speaks up only when a missing bus is more likely than not.</li><li>A few lines, like the streetcars, usually run without sharing their location. For those it only shows the timetable.</li><li>It has seen seven days of buses, all in December. The live site has been scored since December 26, 2026: see the <a href="/health">status page</a>.</li><li>It covers King County Metro only.</li></ul>
+  <ul class="limits"><li>A bus with broken GPS looks the same as a bus that isn't there. Only someone at the stop can tell, so after your bus was due we ask if it came. We keep the bus, the stop and your answer, and nothing about you.</li><li>It still misses about a third of missing buses. It speaks up only when a missing bus is more likely than not.</li><li>A few lines, like the streetcars, usually run without sharing their location. For those it only shows the timetable.</li><li>It has seen seven days of buses, all in December. The live site has been scored since December 26, 2026: see the <a href="/health">status page</a>.</li><li>It covers King County Metro only.</li></ul>
 </section>
 <footer><p>Built by <a href="https://github.com/TheRealDeal53">TheRealDeal53</a>. <a href="https://github.com/TheRealDeal53/ghost-bus">Source code</a> · <a href="https://github.com/TheRealDeal53/ghost-bus/blob/main/docs/RESULTS.md">Every number and how it was measured</a> · <a href="/health">Live status</a><br>Not affiliated with King County Metro.</p></footer>
 </div>

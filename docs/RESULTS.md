@@ -4,19 +4,21 @@
 |---|---|---|
 | Storage vs indexed PostgreSQL | **4.1 GB → 0.28 GB** for 30 M positions (14.8× smaller; 9.2× smaller than CSV) | `bench/results.json` |
 | Query latency vs indexed PostgreSQL 15 | **62× geometric-mean p95** over 7 queries (95 % CI 57–64), identical results; 36× without the query answered from stored block sums; 6.2× vs DuckDB | `bench/results.json` |
-| Arrival error vs the official feed | **1.81 → 1.56 min** MAE at a 10-min horizon, **−13.7 %** (95 % CI 12.9–14.7), on 5,025 trips of a day 12 days after training; **−16.4 %** on 4,021 trips of a second unseen day | `data/eval/nowcast_metrics.json` |
-| Predicted ranges | 79.3 % of buses arrived inside the 80 % range; median width 5.3 min | `data/eval/nowcast_metrics.json` |
+| Arrival error vs the official feed | **1.77 → 1.27 min** MAE at a 10-min horizon, **−28.3 %** (95 % CI 27.6–29.1), on 8,263 trips of a day the model had never seen; the model before it managed −16.3 % on the same day | `data/eval/nowcast_metrics.json` |
+| Predicted ranges | 83.1 % of buses arrived inside the 80 % range; median width 5.1 min | `data/eval/nowcast_metrics.json` |
 | Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
 | Speed-ups, the code before against the code after | p95 under load **871 → 3.4 ms**; average delay per route over 30 M rows **47 → 0.5 ms**; the seven benchmark queries **6.0×** | `bench/before_after.json` |
 | Riders at once | **5,000 simulated riders** on one server process, 750 requests/s, p95 **29 ms**, 34 failed of 149,985; the code before: 1.1 s | `bench/before_after.json` |
 | Page quality, live site on a simulated mid-range phone | Lighthouse **100 in every category** on the home page (0.9 s to draw, 145 KB); 99–100 for speed and 100 for the rest on a bus's page | `bench/lighthouse.json` |
-| New feed file to fresh answers | **45 ms** (p95 59 ms) for 703 buses, 1,411 trips and 40,231 stop predictions at rush hour | `bench/live_path.json` |
-| False ghost warnings | **2,640 → 6** on two held-out days: precision 4 % → 77 %, while flagging 16 % of the trips without GPS instead of 81 % | `data/eval/ghost_rules.json` |
+| New feed file to fresh answers | **49 ms** (p95 63 ms) for 703 buses, 1,411 trips and 40,231 stop predictions at rush hour | `bench/live_path.json` |
+| Missing buses | 88 of 102 warnings right (**86 %**), **69 %** of missing buses found, **43 % before they were due**. The rule it replaced: 79 %, 73 %, none early. Seven days, each judged by a model that never saw it | `data/eval/noshow_metrics.json` |
+| Commute alerts | **89.1 %** of 2,699 alerts right in a replay of 10,043 commutes, and quiet for 94.7 % of the buses that were fine | `data/eval/alerts_metrics.json` |
+| Watching the live model | a broken input noticed after a median **9 hours**, no false alarm in 300 simulated 40-day stretches; one automatic refresh then removes 9.3 % of the error | `data/eval/drift_metrics.json` |
 | Crash safety | 60 `kill -9` during writes: 0 of 845,130 acknowledged rows lost. 12 `kill -9` of the Kafka consumer plus a corrupt message: table identical to an undisturbed run | `chaos/results/` |
 | Ghost trips (batch study) | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 86 pytest (five in a real browser); 9,289 search checks (all 9,109 pairs of a bus and a stop it serves put the right stop first, 2.1 ms a search); the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 101 pytest (eight in a real browser); 47 checks of the wording; 9,289 search checks (all 9,109 pairs of a bus and a stop it serves put the right stop first, 2.0 ms a search); the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
 
 ## How each number was measured
 
@@ -105,7 +107,7 @@ the riders. The old and new code took turns, 3 rounds of 40 s; medians of the ro
 The old code's number moves with the agency's download speed, because every request waited for the download: over all runs it was anywhere from 347 ms to 2.2 s. The new
 code's runs read 5 to 41 ms. When all 5,000 arrived within 20 seconds, some first connections were refused: macOS lets only 128 wait to be accepted.
 
-**One feed file, end to end** (`bench/live_path.py`): at rush hour a new file becomes fresh statuses for the whole network in 45 ms, and one rider's answer takes 6 ms more.
+**One feed file, end to end** (`bench/live_path.py`): at rush hour a new file becomes fresh statuses for the whole network in 49 ms, and one rider's answer takes 7 ms more (45 and 6 ms before the larger models of Dec 29).
 On the live server, 40 refreshes on a Saturday night took a median 107 ms and at most 158 ms, download included.
 
 **The page.** Lighthouse 13.9.1 on the live site, phone profile (150 ms round trips, 1.6 Mbit/s, CPU slowed 4×), saved in `bench/lighthouse.json`. The home page scored 100 in every
@@ -130,91 +132,136 @@ The model that serves riders. Every feature comes from **one** poll of the agenc
 serverless function computes exactly what training computed, with the same file (`nowcast.py`; a test compares them).
 
 * **Model:** gradient-boosted trees on absolute error correct the official time, using GPS map-matched lateness,
-  observed lateness at the last stops and its trend, distance and stops left, the bus ahead, and the network's
-  lateness now. Two quantile models, widened per horizon by conformal calibration, give the likely range.
-* **Test:** trained on Dec 1–2, tested on all of Dec 14. Intervals resample whole trips, because predictions
+  observed lateness at the last stops and its trend, distance and stops left, the bus ahead, the network's
+  lateness now, and **habits**: how wrong the official time usually was on past days for this line, this stop, this hour and this stretch of road.
+  A training row never sees its own day in the habits. Two quantile models, set per horizon by conformal calibration, give the likely range.
+* **Test:** trained on six days (Dec 1, 2, 14, 26, 27 and 28), tested once on Dec 29. Intervals resample whole trips, because predictions
   within a trip are not independent. Stops due in the last 15 min of the archive are left out: a bus still on its
   way has no recorded arrival, and dropping only the late ones would flatter every estimate.
 * **Truth:** scored against the time the agency recorded and, separately, against when the GPS track reached the
-  stop. Both agree: −13.7 % and −13.4 %.
-* **Not an artefact of a constant bias:** shifting the official time by its best constant gains 0 %.
+  stop. Both agree: −28.3 % and −27.1 %. Over all horizons, 4,950,894 predictions: −27.3 % (26.6–28.1).
+* **Not an artefact of a constant bias:** shifting the official time by its best constant gains 1.1 %.
 
 | Minutes ahead | Official MAE | Ghost Bus MAE | Better by |
 |---|---|---|---|
-| 0–2 | 0.97 | 0.71 | 26.8 % (24.4–29.0) |
-| 2–5 | 1.27 | 1.03 | 18.4 % (17.0–20.1) |
-| 5–10 | 1.62 | 1.39 | 14.6 % (13.5–15.7) |
-| 10–15 | 1.96 | 1.71 | 13.0 % (12.2–13.9) |
-| 15–20 | 2.24 | 1.97 | 12.0 % (11.0–12.9) |
-| 20–30 | 2.59 | 2.29 | 11.4 % (10.3–12.5) |
+| 0–2 | 0.94 | 0.57 | 39.5 % (37.4–41.6) |
+| 2–5 | 1.23 | 0.80 | 35.2 % (33.9–36.7) |
+| 5–10 | 1.59 | 1.11 | 30.3 % (29.4–31.3) |
+| 10–15 | 1.93 | 1.41 | 26.8 % (26.2–27.5) |
+| 15–20 | 2.22 | 1.66 | 25.1 % (24.3–25.8) |
+| 20–30 | 2.56 | 1.95 | 23.8 % (23.0–24.7) |
 
 | Rider's view, 10 min ahead | Official | Ghost Bus |
 |---|---|---|
-| within 2 min | 66.7 % | 72.6 % |
-| 90th-percentile error | 3.72 min | 3.20 min |
-| bus comes 2+ min *before* the time shown | 15.6 % | 11.4 % |
+| within 1 min | 38.2 % | 50.6 % |
+| within 2 min | 67.1 % | 81.6 % |
+| 90th-percentile error | 3.58 min | 2.56 min |
+| bus comes 2+ min *before* the time shown | 18.0 % | 7.3 % |
 
-**A second unseen day.** The deployed model learned from Dec 1, 2 and 14. It was then scored on the recordings of Dec 26, a Saturday, from 1:27 PM to midnight (with gaps while the laptop
-slept). Ten minutes ahead the error was 1.65 → 1.38 min, **−16.4 %** (95 % CI 15.5–17.4, 4,021 trips); over all horizons −16.4 % (15.4–17.5) on 2,477,415
-predictions. Against GPS instead of the agency's times: −16.2 % and −15.9 %. Buses that came 2+ min before the time shown fell from 16.5 % to 11.3 %.
+**What the habits and the extra days are worth.** The model before this one had 31 columns, no habits, and three days to learn from (Dec 1, 2 and 14). Scored on days recorded after it was
+frozen, it was 16.4 % better than the official time on Dec 26, 13.4 % on Dec 27, 17.6 % on Dec 28 and 16.3 % on Dec 29.
 
-Limits: one full test day and most of a second, one agency, no snow or major events. The deployed model is also scored
-live by a monitor (`scripts/monitor.py`) that shares no code with it.
+The model on the site learned from all seven days, up to 10:46 pm on Dec 29. Days after that are its own test: `python -m ghostbus.nowcast_train --score DAY`.
 
-## Is a "likely ghost" really a ghost? — `ghostbus.alerts_eval --rules` → `data/eval/ghost_rules.json`
+Limits: one test day, one agency, all of it in December, no snow or major events. The deployed model is also scored
+live by a monitor (`scripts/monitor.py`) that shares no prediction code with it.
 
-The live site cannot wait for a trip to end before it warns someone, so its rule is a prediction, and it has a precision. The rule
-is replayed poll by poll over the archive; a flag is right when no bus ever reported on that trip.
+## Will a bus come at all? — `ghostbus.noshow_train` → `data/eval/noshow_metrics.json`
 
-| | Flagged | Never had a bus | False warnings | Precision (95 % CI) | Trips without GPS it flagged |
+Until Dec 29 a trip was called a ghost once it was 15 min overdue and no bus had reported on it that day. That is usually right and always too late. What gives a
+missing bus away sooner is its *run*: one bus drives a chain of trips, and when nobody showed up for the last ones, nobody will for the next. The model averages a table
+(seven situations of the run, ten moments around the start) with 100 small boosted trees, and warns when no bus is more likely than a bus.
+
+Seven recorded days: 22,442 trips followed from start to end, 127 of them without a bus, in 60 runs. Each day is judged by a model made from the other six.
+
+| | Warnings | Right (95 % CI) | Missing buses found | before they were due | by 5 min after |
 |---|---|---|---|---|---|
-| first rule, Dec 1–2 | 1,441 | 78 | 1,363 | 5 % (4–7) | 90 % |
-| current rule, Dec 1–2 (used to choose it) | 27 | 21 | 6 | 78 % (59–89) | 24 % |
-| first rule, Dec 14 and 26 (held out) | 2,745 | 105 | 2,640 | 4 % (3–5) | 81 % |
-| **current rule, Dec 14 and 26 (held out)** | **26** | **20** | **6** | **77 %** (58–89) | 16 % |
+| 15 min overdue | 117 | 93 = 79 % (68–88) | 73 % (60–83) | 0 % | 0 % |
+| **the model** | 102 | 88 = **86 %** (76–93) | 69 % (56–79) | **43 %** | 59 % |
 
-6,252 trips were followed from start to end on the two held-out days (Dec 26 up to 9:40 pm). The first rule called a trip a ghost whenever no bus was
-reporting on it 10 min after its start, so it also flagged buses that were late to start and buses that had already run and gone quiet. The current one
-waits 15 min, remembers which trips had a bus today, and stays silent when the agency already expects the bus late.
+Missing buses come in chains, so the intervals resample whole runs. The chances it gives are honest: where it said 10, 33, 67 and 93 %, no bus came in 12, 41, 90 and 98 % of cases.
 
-The price is recall: of 129 held-out trips with no GPS at all it flagged 20, where the first rule flagged 105. That is deliberate, because a false "not coming" makes
-someone miss a real bus. The others are shown as "no GPS yet", "starts late" or "canceled", or left the feed too soon. (Until Dec 26 this table gave the
-first rule 421 flags and 17 %. That count came from a half-changed rule and a looser method.) And no GPS is not proof of no bus: a bus with a dead unit looks the same. The sample is small, so the live
-monitor keeps counting.
+**What this does not settle.** Dec 28 and 29 were set aside as a test, but the design changed after they had been looked at (four times), so they now count as days used for choosing. At first
+sight they gave 25 of 33 warnings right (76 %) with 31 % of missing buses found before they were due, against 34 of 46 (74 %) and none for the old rule. The model was frozen on Dec 29 at 11:31 pm: only days after that
+are a clean test.
+
+**No GPS is not proof of no bus.** Of 378 trips that never appeared on GPS, 245 were on lines that often run without it (the streetcars, route 547). Those lines are never judged. 8 had a bus assigned that stayed
+silent, which looks like a broken GPS unit. That leaves 125 with no sign of a bus at all.
+
+**Every rule the site has had**, replayed poll by poll through the site's own code over Dec 28 and 29 (`ghostbus.alerts_eval --rules` → `data/eval/ghost_rules.json`), with a model made from
+Dec 1–27: 10,888 trips on lines that report, 40 of them without a bus.
+
+| | Called ghosts | Right | Found | before they were due | Typical moment |
+|---|---|---|---|---|---|
+| no bus 10 min after the start (until Dec 26) | 5,311 | 38 = 0.7 % | 95 % | 0 % | 11 min after the start |
+| 15 min overdue, never seen today (until Dec 29) | 45 | 31 = 69 % (54–81) | 78 % | 0 % | 16 min after |
+| **the model** | 31 | 24 = 77 % (60–89) | 60 % | 33 % | **15 min before** |
+
+Counting the lines that rarely report as well, the model names 24 of 168 trips without GPS.
+
+**Riders can settle it.** A few minutes after a bus was due, the page asks the person who looked it up whether it came. Those answers do not depend on GPS. `scripts/reports.py` compares them with what the site had said;
+[the status page](https://ghost-bus-one.vercel.app/health) shows the count. There are none yet.
 
 ## Commute alerts — `ghostbus.alerts_eval` → `data/eval/alerts_metrics.json`
 
-3,278 imaginary commutes on Dec 14, checked every 4 min from 20 min before the bus as the real job does, with a model trained on
-Dec 1–2. The outcome is known for 3,046.
+10,715 imaginary commutes on Dec 28 and 29, checked every 4 min from 20 min before the bus as the real job does, with models made from
+Dec 1–27. The outcome is known for 10,043.
 
 | Alert | Right when | Sent | Right |
 |---|---|---|---|
-| late | it was 3+ min late | 544 | 89.7 % (median 8 min of warning) |
-| early | it came 1+ min early | 289 | 74.0 % (median 16 min of warning) |
-| no bus on GPS, not left yet, or canceled | no bus, or late as defined in the script | 16 | 15 of 16 |
-| **all** | | **849** | **84.5 %** (81.9–86.7) |
+| late | it was 3+ min late | 1,419 | 91.3 % (median 8 min of warning) |
+| early | it came 1+ min early | 1,214 | 86.3 % (median 16 min of warning) |
+| not coming, not left yet, or canceled | no bus, or late as defined in the script | 66 | 63 of 66 |
+| **all** | | **2,699** | **89.1 %** (87.9–90.3) |
 
-They caught 69 % of buses 5+ min late, 73 % of buses 2+ min early, and 8 of the 33 trips that never had a bus. For buses that were fine, they
-stayed quiet 92 % of the time.
+They caught 71 % of buses 5+ min late, 81 % of buses 2+ min early, and 42 of the 166 trips that never had a bus on GPS (most of those are on lines that rarely report). For buses that were fine, they
+stayed quiet 94.7 % of the time. The version before, on Dec 14: 84.5 % right, quiet 92 % of the time.
 
 ## Accuracy for each route — `ghostbus.route_report` → `data/eval/route_metrics.json`
 
-Same test as the arrival model, split by route. 100 routes had at least 15 buses to score: Ghost Bus was measurably better than the official
-feed on 80, measurably worse on none, and 20 show no proven difference (the D Line, for one). Each route has
+The arrival test split by route, with a model made from Dec 1–27 (27.0 % better overall). 107 routes had at least 15 buses to score on Dec 29: Ghost Bus was measurably better than the official
+feed on 104, measurably worse on none, and 3 show no proven difference. Another 23 had too few buses. Each route has
 [a page to share](https://ghost-bus-one.vercel.app/about?route=44).
 
 ## On the live site — `scripts/monitor.py` → the `metrics` branch
 
-A script that shares no code with the site records what riders are told, watches for 45 min, and scores arrivals, imaginary
-commuters' alerts and likely ghosts. Results are on the [health page](https://ghost-bus-one.vercel.app/health). It is scheduled
-for every 3 hours. GitHub started it by itself for the first time on Dec 27, 2026, and so far less often than asked: twice in 17 hours.
+A script that shares no prediction code with the site records what riders are told, watches for 45 min, and scores arrivals, imaginary
+commuters' alerts and likely ghosts. It also notes the hour, the weekday and the weather. Results are on the [status page](https://ghost-bus-one.vercel.app/health). GitHub starts it every
+3 hours, sometimes late.
 
-As of Dec 27: 5 sessions (three started by hand), 5,716 predictions, 1.62 → 1.36 min, **−15.8 %**. Each session came out between −14.7 and −16.5 %.
+The model before this one, Dec 26 to 29: 12 sessions, 16,438 predictions, 1.71 → 1.44 min, **−15.6 %** (between −10.2 and −21.8 % per session). 65 of 71 alerts were right, and 13 of 14 likely ghosts never appeared while it watched.
 
 The first run (Dec 26, 1,230 predictions) read 1.36 min against 1.63 for the official feed, but 22 % of predictions had no known arrival. The
 monitor now watches longer and, where the agency recorded no arrival, uses the moment GPS shows the bus within 60 m of the stop. Replayed
 on four archived windows, 7–16 % stay unknown. In nearly all of those the bus stopped reporting on the trip before the stop. They are counted with their reason, never dropped
 silently.
+
+## Is the live model still good? — `ghostbus.drift`, `ghostbus.refresh` → `data/eval/drift_metrics.json`
+
+A model goes stale when a feed changes or a season turns. Each live check compares its error with the agency's on the same buses, because traffic and weather move both while a broken model moves only one.
+Shortfalls add up over checks (a one-sided CUSUM), so one bad check is not an alarm and a lasting loss is.
+
+Replayed on seven days, 116 checks, each scored by a model that never saw its day, with faults put in on purpose:
+
+| | Better than the agency by | Noticed | Median time |
+|---|---|---|---|
+| nothing wrong | 25 % | 0 false alarms in 300 simulated stretches of 40 days | |
+| GPS inputs lost | 9 % | always | 3 checks = 9 hours |
+| learned habits no longer match (new stop or route ids) | 10 % | always | 3 checks = 9 hours |
+| times at passed stops lost | 24 % | no, and nothing is lost: the model copes | |
+| the agency shifts all its times by a minute | 33 % | no: the model makes up for it | |
+
+An alarm starts [a retrain on GitHub's machines](../.github/workflows/retrain.yml), and so does every Monday. It grows 60 trees on what the live model still gets wrong in the monitor's own recordings, then gives both models an exam on the three newest recordings,
+which neither has seen. The new one is kept only if it is better beyond doubt (95 % interval above zero) and its ranges still hold. With a fault from Dec 28 on and the exam on Dec 29:
+
+| | Live model's error | After one refresh | Better by | Kept? |
+|---|---|---|---|---|
+| nothing wrong | 1.30 min | 1.30 min | 0.0 % (−0.3 to 0.4) | no |
+| GPS inputs lost | 1.48 | 1.34 | 9.3 % (8.5–10.2) | yes |
+| learned habits no longer match | 1.62 | 1.53 | 5.6 % (5.0–6.1) | yes |
+| the agency shifts all its times by a minute | 1.41 | 1.30 | 7.6 % (6.7–8.4) | yes |
+
+It needs seven recordings from after the trouble began, so a repair takes about a day. The winner waits on a branch. `deploy/deploy.sh` and its tests decide whether riders get it.
 
 ## Reliability — `chaos/`, `bench/load.js`, `python/tests/test_live_api.py`
 

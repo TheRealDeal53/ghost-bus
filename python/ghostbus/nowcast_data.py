@@ -8,12 +8,14 @@ nowcast.py and TWO independent ground truths for when the bus arrived:
 Features read only the snapshot at t0; both truths are gathered from later snapshots.
 
   python -m ghostbus.nowcast_data [--day 20261214] [--workers 6]   -> data/eval/nowcast/<day>.npz
+  python -m ghostbus.nowcast_data --session DIR --out FILE          one short recording (the live monitor's), for refresh.py
 """
 from __future__ import annotations
 
 import argparse
 import time
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 import numpy as np
 
@@ -25,6 +27,7 @@ from .schedpack import Pack
 OUT = DATA / "eval" / "nowcast"
 LOOKAHEAD_S = 45 * 60
 STEP = 2  # score every 2nd poll (one a minute)
+THIN = 3  # a session keeps every 3rd of those: the same buses a minute later say little new, and it has to fit GitHub's storage
 _pack = None
 
 
@@ -45,13 +48,13 @@ def gps_arrivals(traj, dist, max_gap=150.0):
 
 def chunk(args):
     global _pack
-    stamps, n_score = args
+    stamps, n_score, *root = args
     if _pack is None:
         _pack = Pack(DATA / "models" / "schedpack.npz")
     rows, X, traj, rec = [], [], {}, {}
     for i, t in enumerate(stamps):
         try:
-            _, now, veh, ups = parse(*load_snapshot(t))
+            _, now, veh, ups = parse(*load_snapshot(t, *root))
         except Exception:
             continue
         bs = buses_in(_pack, now, veh, ups)
@@ -98,11 +101,27 @@ def build(day: str, workers: int, start=None, end=None, out=None) -> dict:
             "truths_within_30s": round(float(np.mean(np.abs((d["agency"] - d["gps"])[both]) <= 30)), 3)}
 
 
+def session(root: Path, out: Path) -> dict:
+    """The rows of one recording that ends soon after it began: only predictions whose bus was due 15 minutes before the end,
+    since a bus still on its way then has no recorded arrival, and leaving out the late ones would teach that buses are early."""
+    ts = archive_snapshots(root)
+    if len(ts) < 60:
+        return {"snapshots": len(ts), "rows": 0}  # the feed was down for most of it: nothing is written
+    d = chunk((ts, len(ts), root))
+    keep = (d["official"] <= ts[-1] - 900) & np.isfinite(d["agency"]) & (d["agency"] >= d["t0"]) & np.isin(d["t0"], np.unique(d["t0"])[::THIN])
+    np.savez_compressed(out, **{k: v[keep] for k, v in d.items()})
+    return {"snapshots": len(ts), "rows": int(keep.sum()), "trips": len(np.unique(d["trip"][keep])), "kb": out.stat().st_size // 1024}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--day", action="append")
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--session", type=Path)
+    ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
+    if a.session:
+        return print(session(a.session, a.out))
     for day in a.day or sorted(p.name for p in (DATA / "raw").iterdir() if p.is_dir()):
         t = time.time()
         print(build(day, a.workers), f"{time.time() - t:.0f}s", flush=True)

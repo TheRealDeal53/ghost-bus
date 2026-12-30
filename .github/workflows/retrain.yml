@@ -1,0 +1,40 @@
+name: Retrain when it helps
+# Every Monday, and whenever the monitor says the live model has slipped: grow a few more trees on the monitor's recordings, sit the
+# old and the new model down to an exam on the newest ones, and keep the new one only if it is better beyond doubt. The winner waits on
+# the `model-candidate` branch: deploy/deploy.sh and its tests decide whether riders get it.
+on:
+  schedule: [{cron: "41 11 * * 1"}]
+  workflow_dispatch:
+    inputs:
+      since: {description: "only use recordings after this time (epoch seconds)", default: "0"}
+permissions: {contents: write, actions: read}
+concurrency: {group: retrain, cancel-in-progress: false}
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - run: pip install -q gtfs-realtime-bindings numpy requests xgboost scipy
+      - name: Fetch the monitor's recordings
+        run: |
+          mkdir sessions
+          gh run list --workflow monitor.yml --status success --limit 200 --json databaseId -q '.[].databaseId' |
+            xargs -P 6 -I{} sh -c 'gh run download {} -p "session-*" -D sessions/{} 2> /dev/null || true'
+          find sessions -name '*.npz' | wc -l
+      - run: PYTHONPATH=python python -m ghostbus.refresh sessions --since ${{ inputs.since || 0 }} --out data/models/nowcast.npz --report report.json
+      - run: jq . report.json >> $GITHUB_STEP_SUMMARY
+      - name: Keep the decision, and the model if it won
+        run: |
+          me="-c user.name=TheRealDeal53 -c user.email=177897579+TheRealDeal53@users.noreply.github.com"
+          if jq -e .keep_new report.json > /dev/null; then
+            git switch -qc model-candidate && git add data/models/nowcast.npz
+            git $me commit -qm "Candidate model: $(jq -r .better_pct report.json)% less error than the live one on recordings neither had seen"
+            git push -qf origin model-candidate
+          fi
+          git clone -qb metrics --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" metrics
+          cd metrics && jq -c . ../report.json >> retrains.jsonl && git add retrains.jsonl
+          git $me commit -qm "retrain $(date -u +%FT%H:%MZ)" && git push -q origin metrics

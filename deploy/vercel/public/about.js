@@ -10,7 +10,7 @@ function proof(r) {
   const f = r.forecast.at_10_min, v = r.forecast.rider_view, g = r.ghost_check, a = r.alerts, again = Object.entries(r.forecast.prospective).pop();
   $("tested").textContent = `Measured on ${date(r.forecast.test_day)}, a day the model had never seen, about 10 minutes before each bus came.`;
   $("proof").innerHTML = [
-    [`${f.improvement_pct}% less error`, "than the official arrival time.", `${f.official_mae_min} min down to ${f.ours_mae_min} min on average, over ${fmt(f.trips)} trips. 95% interval: ${f.improvement_ci.join(" to ")}%.${again ? ` A second test, on ${date(again[0])}, gave ${again[1].improvement_pct}%.` : ""}`],
+    [`${f.improvement_pct}% less error`, "than the official arrival time.", `${f.official_mae_min} min down to ${f.ours_mae_min} min on average, over ${fmt(f.trips)} trips. 95% interval: ${f.improvement_ci.join(" to ")}%.${again ? ` The model now on this site, tested on ${date(again[0])}, gave ${again[1].improvement_pct}%.` : ""}`],
     [`${v.official.bus_came_2min_before_eta_pct}% → ${v.ours.bus_came_2min_before_eta_pct}%`, "chance the bus comes 2+ minutes before the time shown.", "That is the mistake that makes you miss it."],
     [`${g.right.right} of ${g.right.of}`, "trips it called missing never had a bus on GPS.", `It found ${g.caught.pct}% of the ${g.missing} missing buses in ${g.days} days, ${g.before_due.pct}% before they were due. Our old rule found none that early. Each day was judged by a model that never saw it; the true rate could be ${g.right.ci_by_run.join(" to ")}%.`],
     [`${a.right.pct}%`, "of phone alerts were right.", `From replaying ${fmt(a.outcome_known)} pretend commutes, not real riders. When a bus was fine, it stayed quiet ${a.quiet_when_fine.pct}% of the time.`],

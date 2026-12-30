@@ -15,7 +15,7 @@ from . import DATA
 
 CATALOG_URL = "https://web.seattle.gov/Travelers/api/Map/Data?zoomId=13&type=2"
 IMAGE_BASE = "https://www.seattle.gov/trafficcams/images/"
-UA = {"User-Agent": "ghost-bus/1.0 (transit research)"}
+UA = {"User-Agent": "transit-reliability/1.0"}
 CAM_DIR = DATA / "cameras"
 
 

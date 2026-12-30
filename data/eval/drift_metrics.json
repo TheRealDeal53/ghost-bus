@@ -1,0 +1,130 @@
+{
+ "checks": 116,
+ "days": [
+  "20261201",
+  "20261202",
+  "20261214",
+  "20261226",
+  "20261227",
+  "20261228",
+  "20261229"
+ ],
+ "signal": {
+  "mean": -0.283,
+  "sd": 0.066
+ },
+ "alarm": {
+  "EXPECTED": -0.287,
+  "SPREAD": 0.08,
+  "SLACK": 0.75,
+  "ALARM": 4.0
+ },
+ "false_alarms": {
+  "histories": 300,
+  "days_each": 40,
+  "with_an_alarm": 0
+ },
+ "faults": {
+  "GPS inputs lost": {
+   "better_than_agency_pct": 8.8,
+   "noticed_pct": 100,
+   "checks_to_notice": {
+    "median": 3,
+    "p90": 4
+   },
+   "hours_to_notice": 9
+  },
+  "stop times lost": {
+   "better_than_agency_pct": 24.2,
+   "noticed_pct": 0
+  },
+  "learned averages no longer match": {
+   "better_than_agency_pct": 10.2,
+   "noticed_pct": 100,
+   "checks_to_notice": {
+    "median": 3,
+    "p90": 4
+   },
+   "hours_to_notice": 9
+  },
+  "the agency shifts all its times by a minute": {
+   "better_than_agency_pct": 33.4,
+   "noticed_pct": 0
+  }
+ },
+ "repair": {
+  "live_model_from": "20261201 to 20261227",
+  "recordings_from": "20261228",
+  "exam": "20261229",
+  "faults": {
+   "nothing wrong": {
+    "4_recordings": {
+     "predictions": 45616,
+     "trips": 10001,
+     "official_mae_min": 1.787,
+     "live_mae_min": 1.295,
+     "new_mae_min": 1.295,
+     "better_pct": 0.0,
+     "better_ci": [
+      -0.3,
+      0.4
+     ],
+     "live_in_range_pct": 79.0,
+     "new_in_range_pct": 80.3,
+     "keep_new": false
+    }
+   },
+   "GPS inputs lost": {
+    "4_recordings": {
+     "predictions": 45616,
+     "trips": 10001,
+     "official_mae_min": 1.787,
+     "live_mae_min": 1.478,
+     "new_mae_min": 1.34,
+     "better_pct": 9.3,
+     "better_ci": [
+      8.5,
+      10.2
+     ],
+     "live_in_range_pct": 84.3,
+     "new_in_range_pct": 79.8,
+     "keep_new": true
+    }
+   },
+   "learned averages no longer match": {
+    "4_recordings": {
+     "predictions": 45616,
+     "trips": 10001,
+     "official_mae_min": 1.787,
+     "live_mae_min": 1.618,
+     "new_mae_min": 1.528,
+     "better_pct": 5.6,
+     "better_ci": [
+      5.0,
+      6.1
+     ],
+     "live_in_range_pct": 65.1,
+     "new_in_range_pct": 79.6,
+     "keep_new": true
+    }
+   },
+   "the agency shifts all its times by a minute": {
+    "4_recordings": {
+     "predictions": 45616,
+     "trips": 10001,
+     "official_mae_min": 2.107,
+     "live_mae_min": 1.405,
+     "new_mae_min": 1.299,
+     "better_pct": 7.6,
+     "better_ci": [
+      6.7,
+      8.4
+     ],
+     "live_in_range_pct": 73.7,
+     "new_in_range_pct": 81.0,
+     "keep_new": true
+    }
+   }
+  }
+ }
+}

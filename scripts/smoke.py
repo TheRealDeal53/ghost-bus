@@ -3,6 +3,7 @@
   python scripts/smoke.py https://ghost-bus-one.vercel.app
 """
 import json
+import random
 import sys
 import time
 import urllib.error
@@ -53,6 +54,19 @@ c = get(f"/api/commute/check?stop_id=575&route=7&at={times['weekday'][30]}") if 
 check("commute check", c.get("state") in ("waiting", "passed", "on_time", "late", "early", "missing", "canceled", "not_left", "no_service"), c.get("state"))
 code, _ = call("/api/commute/watch", {"stop_id": "575", "route": "7", "at": "08:00", "days": [1], "subscription": {"endpoint": "https://example.com/", "p256dh": "x", "auth": "x", "vapid": "x"}})
 check("alerts go only to real push services", code == 400, code)
+a = next((a for a in get("/api/arrivals?stop_id=575&horizon_min=60").get("arrivals", []) if a.get("day") and a["official"] < time.time() + 540), None)
+if a:  # a report marked as a check (eight zeros): it goes the whole way, and is never counted as a rider's
+    probe = f"{0:08x}{random.getrandbits(32):08x}"
+    code, _ = call("/api/report", {"id": probe, "stop_id": "575", "trip": a["trip"], "day": a["day"], "came": True, "said": a["status"], "due": int(a["official"])})
+    check("a rider's report is taken", code == 204, code)
+    for _ in range(5):
+        back = get(f"/api/reports?probe={probe}").get("reports", [])
+        if back:
+            break
+        time.sleep(2)
+    check("and can be read back", [r["id"] for r in back] == [probe], len(back))
+r = get("/api/reports")
+check("rider reports", r.get("days") == 7 and not any(x["id"].startswith("00000000") for x in r["reports"]), len(r.get("reports", [])))
 check("errors are listed", "days" in get("/api/errors"))
 check("the alert worker is private", all(call(p, {})[0] in (404, 405) for p in ("/worker", "/worker.py", "/_py_subscribers/worker", "/api/worker")))
 check("no source on the web", all(call(p)[0] == 404 for p in ("/worker.py", "/pyproject.toml", "/api/_commute.py")))

@@ -96,7 +96,7 @@ def parse_trip_updates(data: bytes) -> tuple[int, list[TripPred]]:
 
 
 def fetch_live() -> tuple[bytes, bytes]:
-    h = {"User-Agent": "ghost-bus/1.0"}
+    h = {"User-Agent": "transit-reliability/1.0"}
     return requests.get(VP_URL, headers=h, timeout=20).content, requests.get(TU_URL, headers=h, timeout=20).content
 
 
