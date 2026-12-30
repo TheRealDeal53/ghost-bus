@@ -42,3 +42,10 @@ data/monitor/
 # drafts for people and local editor settings, not part of the project
 outreach/
 .claude/
+
+# AWS: the state of a real setup, and what tofu downloads and builds
+deploy/aws/.terraform/
+deploy/aws/.build/
+deploy/aws/terraform.tfstate*
+deploy/aws/*.tfvars
+bench/agent_runs/

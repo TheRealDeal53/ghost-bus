@@ -1,0 +1,23 @@
+name: AWS setup
+# deploy/aws, tried without an AWS account: applied to a stand-in for AWS (moto), and its functions run on the live feeds inside Amazon's own
+# Lambda containers on the same kind of processor. "measure" keeps what they used, which deploy/aws/cost.py puts a price on.
+on:
+  push: {branches-ignore: [metrics], paths: ["deploy/aws/**", ".github/workflows/aws.yml"]}
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: "aws-${{ github.ref_name }}", cancel-in-progress: true}
+jobs:
+  try:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.14"}
+      - uses: opentofu/setup-opentofu@v2
+        with: {tofu_version: 1.13.14, tofu_wrapper: false}
+      - run: sudo apt-get install -yq zstd > /dev/null && pip install -q "moto[server]" boto3
+      - run: python deploy/aws/test.py --lambda
+      - run: python deploy/aws/cost.py | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with: {name: aws, path: "bench/aws_*.json"}
