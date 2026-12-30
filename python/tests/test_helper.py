@@ -161,6 +161,46 @@ def test_how_a_line_is_doing(w):
     assert w.api.HELPER.call("line_status", {})["buses_on_gps"] == 1
 
 
+def test_is_it_the_whole_line_or_only_one_bus(w):
+    """Asked about one direction, it answers for that one, and says whether the others are late too."""
+    P, o, on = w.api.PACK, w.api.nc.origin(DAY), {}
+    for tid in P.ix:
+        t = P.trip(tid)
+        if o + t.start < NOW - 300 and o + t.start + t.off[-1] > NOW + 900:
+            on.setdefault(t.route_name, {}).setdefault(t.dir, []).append(t)
+    r, ways = next((r, x) for r, x in sorted(on.items()) if len(x) == 2 and max(map(len, x.values())) >= 4 and len({t.head for l in x.values() for t in l}) == 2)
+    d = max(ways, key=lambda k: len(ways[k]))
+    for t, late in zip(ways[d], (0, 60, 0, 540)):
+        w.add(t, o + t.start + t.off, late=late)
+    w.add(ways[1 - d][0], o + ways[1 - d][0].start + ways[1 - d][0].off, late=600)
+    ask = lambda **a: w.api.HELPER.call("line_status", {"route": r, **a})
+    one, both, other = ask(toward=ways[d][0].head), ask(), ask(toward=ways[1 - d][0].head)
+    assert (one["buses_on_gps"], one["late_buses"]) == (4, 1) and one["answer"].endswith("The others are about on time, so it is only that bus.")
+    assert (both["buses_on_gps"], both["late_buses"]) == (5, 2) and "1 of 4 toward" in both["answer"] and "1 of 1 toward" in both["answer"] and "only that bus" not in both["answer"]
+    assert (other["buses_on_gps"], other["late_buses"]) == (1, 1) and "line" not in other["answer"].split("late.")[-1]
+    assert ask(toward="Quarkby")["answer"] == both["answer"]  # not one of its directions: both, as before
+
+
+def test_almost_five_minutes_late_is_not_five(w):
+    """It used to say "None is 5 or more minutes late. The latest is 5 min late"."""
+    t, sched = w.pick(-1500, -600)
+    w.add(t, sched, late=280)
+    r = w.api.HELPER.call("line_status", {"route": t.route_name})
+    assert r["late_buses"] == 0 and "None is 5 or more minutes late. The latest is almost 5 min late" in r["answer"]
+    assert "almost" not in w.api.HELPER.call("line_status", {"route": t.route_name, "late_minutes": 4})["answer"]
+
+
+def test_a_stop_hidden_in_the_direction(w):
+    """"The next 4 toward Judkins Park, MLK and Irving": a small model sends all of it as the direction, and no stop."""
+    t, sched = w.pick(-1500, -600, stops=25)
+    w.add(t, sched, late=240)
+    stop, _ = at_stop(w, t, sched)
+    asked, hidden = (w.api.HELPER.call("next_bus", {"route": t.route_name, **a}) for a in ({"stop": stop, "toward": t.head}, {"toward": f"{t.head}, {stop}"}))
+    assert hidden["answer"] == asked["answer"] and hidden["buses"][0]["coming"] == "yes"
+    with pytest.raises(Exception, match="Which stop"):
+        w.api.HELPER.call("next_bus", {"route": t.route_name, "toward": t.head})
+
+
 def test_the_timetable_knows_the_night_belongs_to_the_day_before(w):
     H, P = w.api.HELPER, w.api.PACK
     day = H.call("timetable", {"stop": "3rd and pike", "route": "7", "toward": "downtown"})
@@ -329,7 +369,7 @@ def test_only_what_the_rider_said_is_looked_up():
         ("toward", "northbound", "I want the next 215 to North Bend from Fairway and Ridge", True), ("toward", "northbound", "the 345 to Northgate Station", True), ("toward", "southbound", "the 7 going south on Rainier", False),
         ("toward", "SB", "the 7 southbound", False), ("toward", "downtown", "the 3 to Downtown Seattle", False), ("toward", "University District", "the 44 to the u district", False), ("toward", "Rainier Beach", "the 7 at 3rd and pike", True),
         ("stop", "3rd and Pike", "the 231 at Central and 3rd", True), ("stop", "3rd Ave & Pike St", "third and pike", False), ("stop", "University of Washington", "is the 44 at u dub late", False), ("stop", "Broadwy and Pine", "broadway & pine", False),
-        ("route", "7", "when is the seven at third", False), ("route", "2", "the 124 at 3rd", True), ("route", "RapidRide E Line", "rapid ride e at 85th", False), ("route", "E Line", "the 7 at 85th", True), ("route", "any", "what is next at 85th", False),
+        ("route", "7", "when is the seven at third", False), ("route", "2", "the 124 at 3rd", True), ("route", "RapidRide E Line", "rapid ride e at 85th", False), ("route", "E Line", "the 7 at 85th", True), ("route", "any", "what is next at 85th", False), ("route", "45", "the 31 at Roosevelt and 45th", True), ("route", "45", "the 45 at Roosevelt and 45th", False),
         ("due", "26 min", "it says 26 minutes", False), ("due", "10 min", "is the 7 real", True), ("late_minutes", 5, "how many are 5 or more late", False), ("late_minutes", 10, "how many are late", True)]:
         assert bool(agent.unsaid(key, value, question)) == new, (key, value, question)
     call = lambda **a: agent.ToolCall(id="1", name="next_bus", input=a)
@@ -361,6 +401,12 @@ def test_a_stop_and_a_direction_that_got_mixed_up(N):
     assert where(["3"], "summit downtown seattle", "Bellevue and Olive") == ("Bellevue and Olive", "summit downtown seattle")
     assert where(["255"], "Sr 520 & 92nd Ave NE, University District Kirkland", "Kirkland") == ("Sr 520 & 92nd Ave NE", "University District Kirkland")
     assert where(["7"], "3rd and pike toward rainier beach") == ("3rd and pike", "rainier beach") and where(["7"], "3rd and pike", "downtown") == ("3rd and pike", "downtown")
+    for route, stop, toward, want in [  # the ones that went wrong in the big test
+        ("249", "Spring District Station Yarrow Point at 24th and 92nd", None, ("24th and 92nd", "Spring District Station Yarrow Point")), ("239", "132nd and 118th and Kirkland Transit Center", "Kirkland", ("132nd and 118th", "Kirkland")),
+        ("A Line", "Tukwila Link Station International Boulevard at Pacific Hwy S & S 272nd St", None, ("Pacific Hwy S & S 272nd St", "Tukwila Link Station International Boulevard")),
+        ("226", "Bellevue Redmond Road, SE Eastgate Way & 139th Ave SE", "Bellevue Transit Center", ("SE Eastgate Way & 139th Ave SE", "Bellevue Transit Center")),
+        ("4", "Judkins Park Downtown Seattle, Martin L King Jr and Irving", "toward Judkins Park Downtown Seattle, Martin L King Jr and Irving", ("Martin L King Jr and Irving", "Judkins Park Downtown Seattle"))]:
+        assert where([route], stop, toward) == want
     assert where(["40"], "Quarkby and Zelnick", "Ballard") == ("Quarkby and Zelnick", "Ballard") and where(["40"], "Quarkby and Zelnick, Seattle", "Ballard")[0].startswith("Quarkby")
 
 

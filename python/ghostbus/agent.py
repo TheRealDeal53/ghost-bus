@@ -94,7 +94,7 @@ def unsaid(key: str, value, question: str) -> list[str]:
     if key != "route" and says_place(question, str(value)):
         return []
     plain = lambda t: tokens(re.sub(r"[a-z]+", lambda m: WORDS.get(m[0], m[0]), t.lower()))
-    said, number = plain(question), lambda w: re.sub(r"(?<=\d)(st|nd|rd|th)$", "", w)
+    said, number = plain(question), lambda w: w if key == "route" else re.sub(r"(?<=\d)(st|nd|rd|th)$", "", w)  # 45th is a street, not the 45
     going = {COMPASS[m[1][0]] for m in re.finditer(r"\b((?:north|south|east|west)(?:bound|(?= *(?:on|from|at|to|toward|along)\b| *[,.?!]| *$))|[nsew]b)\b", question.lower())}  # "going north on Aurora", not "to North Bend"
     if key == "toward" and all(w in COMPASS for w in plain(str(value))):  # a bare direction has to be one the rider gave: the "SE" of an address is none
         return [w for w in plain(str(value)) if COMPASS[w] not in going]

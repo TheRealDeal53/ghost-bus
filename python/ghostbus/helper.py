@@ -51,6 +51,7 @@ TOOLS = [
      "description": "A whole bus line right now, when no stop is named: how many of its buses are on GPS, how many are late, how late the latest is, and trips that probably have no bus (ghosts).",
      "inputSchema": {"type": "object", "properties": {"route": TEXT("The number or name of the bus. Leave out for the whole network."),
                                                       "late_minutes": {"type": "integer", "minimum": 1, "maximum": 60, "description": "Count a bus as late from this many minutes, if the rider gave a number. 5 if left out."},
+                                                      "toward": TOWARD,
                                                       "when": TEXT("Only if the rider asks about another time than now, in their own words.")},
                      "additionalProperties": False}},
     {"name": "timetable", "title": "First, last and scheduled buses", "annotations": READS,
@@ -127,8 +128,6 @@ class Helper:
         args, takes = {k: v for k, v in args.items() if v not in (None, "", [])}, tool["properties"]
         if wrong := sorted(set(args) - set(takes)):
             raise Unclear(f"{name} has no argument {listed(wrong)}. It takes {listed(list(takes))}.")
-        if missing := [k for k in tool.get("required", ()) if k not in args and (k, name) != ("route", "next_bus")]:  # no route is every bus
-            raise Unclear({"stop": "Which stop? A street corner, a place, or the number on the stop's sign.", "route": "Which bus? A route such as 7 or E Line."}[missing[0]])
         for k, v in args.items():
             if takes[k]["type"] == "integer":
                 try:
@@ -137,6 +136,12 @@ class Helper:
                     raise Unclear(f"{k} is a whole number of minutes.")
             else:
                 args[k] = " ".join((" or ".join(map(str, v)) if isinstance(v, list) else str(v)).split())[:120]
+        if "stop" in tool.get("required", ()) and "stop" not in args and "route" in args and "toward" in args:  # "toward Fremont, Roosevelt and 45th" holds both
+            stop, way = self._where(self.names.routes_in(args["route"])[0], args["toward"], None)
+            if way and self.names.stops(stop):
+                args |= {"stop": stop, "toward": way}
+        if missing := [k for k in tool.get("required", ()) if k not in args and (k, name) != ("route", "next_bus")]:  # no route is every bus
+            raise Unclear({"stop": "Which stop? A street corner, a place, or the number on the stop's sign.", "route": "Which bus? A route such as 7 or E Line."}[missing[0]])
         try:
             return getattr(self, name)(**{"due_said" if k == "due" else k: v for k, v in args.items()})
         except Nothing as e:
@@ -186,15 +191,16 @@ class Helper:
 
     def _where(self, routes: list[str], stop: str, toward: str | None) -> tuple[str, str | None]:
         """(stop, direction) as the rider meant them. A small model puts both into one, or swaps them; what a bus says on its sign is no stop."""
-        N, sign = self.names, lambda text: any(sign_fits(head, text) == 1 for r in routes for head, _ in self.names.routes[r])
+        N, sign = self.names, lambda text: sum(sign_fits(head, text) == 1 for r in routes for head, _ in self.names.routes[r])  # on how many of the signs
         if not toward and (m := re.match(r"(.+?),?\s+(?:towards?|heading)\s+(.+)", stop, re.I)):
             stop, toward = m[1], m[2]
         if not N.stops(stop):
-            corner, _, rest = (x.strip() for x in stop.partition(","))
-            if rest and sign(rest) and N.stops(corner):
-                return corner, rest
             if toward and sign(stop) and N.stops(toward):
                 return toward, stop
+            for m in re.finditer(r"\s*,\s*|\s+(?:at|from|on|and)\s+", stop, re.I):  # "Downtown Seattle at 3rd and Pike", "3rd and Pike, Downtown Seattle"
+                for corner, head in ((stop[m.end():], stop[:m.start()]), (stop[:m.start()], stop[m.end():])):
+                    if corner and head and sign(head) and N.stops(corner):
+                        return corner, min((t for t in (toward, head) if t and sign(t)), key=sign)  # "Kirkland" can be on both signs of a line
         return stop, toward
 
     def _boards(self, routes: list[str], stop: str, toward: str | None, told: list[str]) -> list[tuple]:
@@ -386,7 +392,7 @@ class Helper:
         return {"answer": " ".join(told), "buses": buses[:8] + off[:4], "lines_here": sorted({x for i in here for x in N.serves[i]}, key=lambda x: (len(x), x)), "link": self.link(stop=here[0])}
 
     # ------------------------------------------------------------ line_status
-    def line_status(self, route: str | None = None, late_minutes: int = LATE_MIN, when: str | None = None) -> dict:
+    def line_status(self, route: str | None = None, late_minutes: int = LATE_MIN, when: str | None = None, toward: str | None = None) -> dict:
         routes, told = self._routes(route) if route else ([], [])
         if when and ANOTHER_DAY.search(when):
             raise Nothing(NOT_YET.format(f"how late {'the ' + listed(routes) if routes else 'the buses'} will be", when))
@@ -394,11 +400,14 @@ class Helper:
         now = self.site.time.time()
         if not on:
             raise Nothing("Metro's live feed is down right now, so nobody can say where the buses are, how late they are or which are missing. Try again in a few minutes.")
-        mine = [t for t in s["trips"] if not routes or t["route"] in routes]
+        way = self.names.toward(routes[0], toward) if toward and len(routes) == 1 else None
+        way = way[0] if way and len(way) == 1 and len(self.names.routes[routes[0]]) > 1 else None  # None: not asked, not clear, or there is only one
+        mine = [t for t in s["trips"] if (not routes or t["route"] in routes) and (way is None or (t["sched"] is not None and t["sched"].dir == way))]
         run = [t for t in mine if t["status"] == "tracked" and (t["delay_s"] or 0) < 3 * 3600]
         late = sorted((t for t in run if (t["delay_s"] or 0) >= late_minutes * 60), key=lambda t: -t["delay_s"])
         gone, off = ([t for t in mine if t["status"] == k] for k in ("likely_ghost", "canceled"))
-        who, many = f"the {listed(routes)}" if routes else "the whole network", lambda n, w="bus", ws="buses": f"{n} {w if n == 1 else ws}"
+        to = "" if way is None else " toward " + clean(self.names.routes[routes[0]][way][0])
+        who, many = f"the {listed(routes)}{to}" if routes else "the whole network", lambda n, w="bus", ws="buses": f"{n} {w if n == 1 else ws}"
         quiet = routes and all(not self.site.NOSHOW.tracked(i) for i in self.site.PACK.meta["routes"] if self.site.ROUTE_NAME[i] in routes)
         blind = quiet and not run and not gone  # nothing seen on a line that hides: no reason to say that no bus is missing
         ghosts = f"{many(len(gone), 'ghost bus', 'ghost buses')}: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5]) + (
@@ -414,7 +423,11 @@ class Helper:
                 f"{sum(t in late for t in l) or 'none'} of {len(l)} toward {clean(statistics.mode(t['headsign'] for t in l))}" for l in sorted(ways.values(), key=len, reverse=True))
             them = f" of the {len(run)} buses on GPS" if len(run) > 1 else ""
             told.append((f"{len(late)}{them} {'is' if len(late) == 1 else 'are'} {late_minutes} or more minutes late{each}." if late else f"None{them} is {late_minutes} or more minutes late.")
-                        + (f" The latest is {top} min late, toward {clean(worst['headsign'])}{'' if routes else ' on the ' + worst['route']}." if top >= 1 else ""))
+                        + (f" The latest is {'almost ' if not late and top >= late_minutes else ''}{top} min late, toward {clean(worst['headsign'])}{'' if routes else ' on the ' + worst['route']}." if top >= 1 else ""))
+            if late and len(routes) == len(ways) == 1 < len(run):  # is it the whole line? As next_bus says it
+                m = whole(statistics.median((t["delay_s"] or 0) / 60 for t in run if t is not worst))
+                told.append(("The others are about on time, so it is only that bus." if len(late) == 1 else "Most of the others are about on time, so it is not the whole line.") if m < 3
+                            else f"The others are about {m} min late" + (" too, so it is the whole line." if m >= top / 2 else ", so it is mostly that bus."))
         elif quiet:
             told.append("This line usually runs without sharing its location, so I can't see how it is doing or whether a bus is missing. Go by the timetable.")
         if off:
