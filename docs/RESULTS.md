@@ -108,6 +108,7 @@ the riders. The old and new code took turns, 3 rounds of 40 s; medians of the ro
 
 The old code's number moves with the agency's download speed, because every request waited for the download: over all runs it was anywhere from 347 ms to 2.2 s. The new
 code's runs read 5 to 41 ms. When all 5,000 arrived within 20 seconds, some first connections were refused: macOS lets only 128 wait to be accepted.
+Measured on Dec 27. The larger models of Dec 29 add about 4 ms to each refresh of the feed and 1 ms to one rider's answer; the test with 5,000 riders has not been repeated with them.
 
 **One feed file, end to end** (`bench/live_path.py`): at rush hour a new file becomes fresh statuses for the whole network in 49 ms, and one rider's answer takes 7 ms more (45 and 6 ms before the larger models of Dec 29).
 On the live server, 40 refreshes on a Saturday night took a median 107 ms and at most 158 ms, download included.
