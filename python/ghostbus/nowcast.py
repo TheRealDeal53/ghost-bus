@@ -2,8 +2,9 @@
 
 This module is the single source of truth for training (nowcast_train.py) and serving
 (deploy/vercel): the site copies it verbatim, so there is no train/serve skew. It keeps no
-state between polls, because a serverless function has none. History still gets in,
-because the feed itself retains the observed times of the last stops a bus has passed.
+state between polls, because a serverless function has none. History still gets in: the
+feed itself retains the observed times of the last stops a bus has passed, and `Habits`
+holds what past days showed about each line, stop and stretch of road.
 
 How the delay is read matters. For a bus waiting at its first stop the feed reports when it
 *pulled in*, so "24 min early" only means a 24-minute layover. `observed` therefore ignores
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import zlib
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -27,6 +29,10 @@ FEATURES = [
     "sched_run", "official_speed", "sched_speed",
     "route_delay", "net_delay", "net_obs_minus_official", "hour_sin", "hour_cos",   # the rest of the fleet, now
     "lead_delay", "lead_minus_own", "lead_gap_km",                                  # the bus directly ahead
+]
+HABITS = [                                                                          # what past days showed, see Habits
+    "err_line", "err_line_hour", "err_stop", "err_stop_ahead", "err_between",       # how wrong the agency usually is here
+    "late_there", "late_here", "late_change",                                       # how late buses usually are
 ]
 _origin: dict[str, int] = {}
 
@@ -149,6 +155,58 @@ def features(b: Bus, ctx: dict, horizon_s: float = HORIZON_S) -> tuple[np.ndarra
     return k, X
 
 
+number = lambda x: int(x) if x.isdigit() and len(x) < 7 else 1_000_000 - 1 - zlib.crc32(x.encode()) % 400_000  # 20 bits, stable when the schedule changes
+
+
+def local_hour(now) -> np.ndarray:
+    """Seattle clock hour. Its offset is whole hours, so every moment within one UTC hour shares it."""
+    u, i = np.unique(np.asarray(now, np.int64) // 3600, return_inverse=True)
+    return np.array([dt.datetime.fromtimestamp(int(x) * 3600, TZ).hour for x in u], np.int64)[i].reshape(np.shape(now))
+
+
+def habit_keys(route, way, stop, here, h_min, now) -> dict[str, np.ndarray]:
+    """One integer per row and table. route, stop, here: the agency's own ids as numbers; way: direction;
+    here: the stop the bus is at or heading to; h_min: minutes ahead by the agency's time; now: epoch seconds."""
+    r, s, c = (np.asarray(x, np.int64) for x in (route, stop, here))
+    hour = local_hour(now)
+    line, at = r * 2 + way, s << 20 | r
+    part = np.minimum(hour // 4, 5)
+    return {"err_line": line, "err_line_hour": line * 24 + hour, "err_stop": at, "err_stop_ahead": at * 8 + np.minimum(np.asarray(h_min) // 6, 5).astype(np.int64),
+            "err_between": c << 40 | at, "late_there": at * 8 + part, "late_here": (c << 20 | r) * 8 + part}
+
+
+class Habits:
+    """Averages over past days, pulled towards the overall average where there is little data.
+
+    tables: {name: (sorted keys, value for each key, value for a key never seen)}. late_there and late_here share one table."""
+
+    def __init__(self, tables: dict):
+        self.t = tables
+
+    def look(self, name: str, key) -> np.ndarray:
+        k, v, other = self.t["late_there" if name == "late_here" else name]
+        i = np.minimum(np.searchsorted(k, key), len(k) - 1)
+        return np.where(k[i] == key, v[i], other).astype(np.float32)
+
+    def columns(self, keys: dict[str, np.ndarray]) -> np.ndarray:
+        c = [self.look(n, keys[n]) for n in HABITS[:-1]]
+        c = np.broadcast_arrays(*c)  # for one bus, the line and the place it is at are single values
+        return np.stack([*c, c[-2] - c[-1]], axis=1)
+
+    def of(self, b: Bus, k: np.ndarray, stop_ids: list) -> np.ndarray:
+        """The habit columns for one live bus; k as returned by features()."""
+        t = b.trip
+        return self.columns(habit_keys(number(t.route), t.dir, [number(stop_ids[t.stop[i]]) for i in k], number(stop_ids[t.stop[b.cur]]), (b.eta[k] - b.now) / 60, b.now))
+
+    def arrays(self) -> dict:
+        return {f"habit.{n}.{p}": x for n, (k, v, o) in self.t.items() for p, x in (("key", k), ("value", v.astype(np.float32)), ("other", np.float32(o)))}
+
+    @classmethod
+    def load(cls, z) -> "Habits":
+        names = {k.split(".")[1] for k in z.files if k.startswith("habit.")}
+        return cls({n: tuple(z[f"habit.{n}.{p}"] for p in ("key", "value", "other")) for n in names})
+
+
 def plausible(lat: float, lon: float) -> bool:
     """Inside the service area. False for 0,0 and for NaN, both of which the feed sends for 'no fix'."""
     return 46.8 < lat < 48.4 and -123.2 < lon < -121.0
@@ -168,7 +226,8 @@ def parse(vp_bytes: bytes, tu_bytes: bytes):
                 "id": v.vehicle.id or e.id, "lat": v.position.latitude, "lon": v.position.longitude,
                 "trip": v.trip.trip_id or None, "start_date": v.trip.start_date or None, "route": v.trip.route_id or None,
                 "ts": int(v.timestamp or vp.header.timestamp), "stopped": v.current_status == 1,
-                "seq": v.current_stop_sequence if v.HasField("current_stop_sequence") else None}
+                "seq": v.current_stop_sequence if v.HasField("current_stop_sequence") else None,
+                "full": v.occupancy_status if v.HasField("occupancy_status") else None}  # 0 empty, 1 many seats, 2 few seats, 3 standing room
     ups = []
     for e in tu.entity:
         if not e.HasField("trip_update"):

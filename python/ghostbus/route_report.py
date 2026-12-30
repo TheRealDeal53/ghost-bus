@@ -1,10 +1,10 @@
 """Accuracy for every route: how far off are the official feed and Ghost Bus, about 10 minutes ahead?
 
-Same test as the headline number (nowcast_train.py): 2026-12-14, a day the model never saw (it is trained on Dec 1-2).
+Same test as the headline number (nowcast_train.py): 2026-12-29, with a model made from Dec 1-27 only.
 A route is listed when at least MIN_TRIPS different buses of it were scored; the interval resamples whole trips, because
 predictions for one bus are not independent. A route's interval that includes 0 means: no proven difference on this route.
 
-  python -m ghostbus.route_report      -> data/eval/route_metrics.json   (needs `alerts_eval --early` once for the model)
+  python -m ghostbus.route_report      -> data/eval/route_metrics.json   (needs the model of `nowcast_train --holdout`)
 """
 from __future__ import annotations
 
@@ -13,19 +13,19 @@ import json
 import numpy as np
 
 from . import DATA
-from .alerts_eval import EARLY
+from .alerts_eval import HELD
 from .nowcast_train import boot, load, load_model, resolvable, run_model
 from .schedpack import Pack
 
-DAY, MIN_TRIPS = "20261214", 15
+DAY, MIN_TRIPS = "20261229", 15
 OUT = DATA / "eval" / "route_metrics.json"
 
 
 def main():
     d = resolvable(load(DAY))
     m = (d["h"] >= 9) & (d["h"] < 11)
-    d = {k: v[m] for k, v in d.items()}
-    c, lo, hi = run_model(load_model(EARLY), d["X"], d["h"])
+    d = {k: v[m] for k, v in d.items() if k != "sums"}
+    c, lo, hi = run_model(load_model(HELD), d)
     y, e0, e1 = d["y"], np.abs(d["y"]), np.abs(d["y"] - c)
     meta = Pack(DATA / "models" / "schedpack.npz").meta
     name = dict(zip(meta["routes"], meta["route_names"]))

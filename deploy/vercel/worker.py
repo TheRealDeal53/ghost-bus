@@ -4,7 +4,9 @@
   this  ->  /api/commute/check  ->  a notification if something is wrong  ->  topic again, 4 minutes later, until the bus is due
 
 What was already said today travels in the message, so nothing is stored. Each kind of problem is reported once a day at most.
-A second schedule ("poll", every 15 min) keeps the site's memory of which trips have had a bus alive when nobody visits.
+A second schedule ("poll", every 15 min, the most the free plan allows) keeps the site's memory of which trips have had a bus
+alive when nobody visits. Each time it looks at once and asks for looks 5, 10, 15 and 20 minutes later. Those overlap with the
+next poll, which may start late; a look is asked for once however often it is requested, because the key is its 5-minute slot.
 """
 import asyncio
 import json
@@ -17,15 +19,31 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from vercel.queue import Message, send, subscribe
+from vercel.queue import DuplicateIdempotencyKeyError, Message, send, subscribe
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "api"))
 import _commute as cw  # noqa: E402
+import _looks as looks  # noqa: E402
 from _obs import log  # noqa: E402
 
 TOPIC, TZ = "commutes", ZoneInfo("America/Los_Angeles")
 SITE = f"https://{os.environ.get('VERCEL_PROJECT_PRODUCTION_URL', 'ghost-bus-one.vercel.app')}"
 clock = lambda t: datetime.fromtimestamp(t, TZ).strftime("%I:%M %p").lstrip("0")
+
+
+VP_URL = "https://s3.amazonaws.com/kcm-alerts-realtime-prod/vehiclepositions.pb"
+
+
+def look_at_buses(now: float) -> None:
+    from vercel.cache import get_cache
+
+    def positions() -> bytes:
+        with urllib.request.urlopen(urllib.request.Request(VP_URL, headers={"User-Agent": "ghostbus-watch/1.0"}), timeout=10) as r:
+            return r.read()
+    try:
+        log("info", "look", result=looks.take(get_cache(namespace="ghostbus"), positions, now))
+    except Exception as e:  # the next look is 5 minutes away
+        log("warning", "look_failed", error=type(e).__name__, message=str(e)[:200])
 
 
 def fetch(path: str, **q) -> dict:
@@ -90,8 +108,15 @@ def look(m: dict, now: float, fetch=fetch, push=cw.push, count=count, forget=for
 @subscribe(topic=TOPIC, consumer_group="watch", retry_after=30, max_attempts=5)
 async def on_message(message: Message[dict[str, object]]) -> None:
     m = message.payload
-    if m["name"] == "poll":
-        await asyncio.to_thread(fetch, "/api/health")
+    if m["name"] in ("poll", "look"):
+        now = time.time()
+        await asyncio.to_thread(look_at_buses, now)
+        if m["name"] == "poll":
+            for k in range(1, 5):
+                try:
+                    await send(TOPIC, {"name": "look"}, delay=k * looks.SLOT_S, retention=1800, idempotency_key=f"look-{looks.slot(now) + k}")
+                except DuplicateIdempotencyKeyError:
+                    pass  # the poll before this one asked for it
         return
     after = await asyncio.to_thread(look, m, time.time())
     if after is not None:

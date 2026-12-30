@@ -33,10 +33,12 @@ data/profile/*
 !data/profile/timings.json
 !data/models/schedpack.npz
 !data/models/nowcast.npz
+!data/models/noshow.npz
 bench/gdb_new/
 bench/pgdata/
 bench/positions.duckdb*
 data/monitor/
 
-# drafts for people, not part of the project
+# drafts for people and local editor settings, not part of the project
 outreach/
+.claude/

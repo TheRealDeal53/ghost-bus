@@ -35,8 +35,7 @@ def test_every_trip_status(w):
     w.add(*late, bus=False, vehicle=vid)
     w.add(*cancel, bus=False, canceled=True)
     got = [status(w, x[0]) for x in (run, ghost, soon, fresh, late, cancel)]
-    assert got == ["tracked", "likely_ghost", "upcoming", "upcoming", "late_start", "canceled"]
-    assert [g["trip"] for g in w.get("/api/ghosts")["ghosts"]] == [ghost[0].trip_id]
+    assert got[0] == "tracked" and got[1] in ("likely_ghost", "overdue") and got[2:] == ["upcoming", "upcoming", "late_start", "canceled"]
 
 
 def test_what_only_looks_like_a_ghost(w):
@@ -46,25 +45,146 @@ def test_what_only_looks_like_a_ghost(w):
     w.add(*done, bus=False, assigned=False, upto=lambda cur: cur)      # nothing left ahead
     w.add(*silent, bus=False)                                          # a vehicle is assigned, but it is not reporting
     w.add(*lost, bus=False, assigned=False)
-    w.api._seen[DAY] = {lost[0].trip_id: NOW - 900}                    # it reported 15 minutes ago
+    w.api.MEMORY.add(NOW - 900, {DAY: {lost[0].trip_id: NOW - 900}}, 500)  # it reported 15 minutes ago
     w.add(*lateknown, late=1500, bus=False, assigned=False)
     w.add(*real, bus=False, assigned=False)
-    assert [status(w, x[0]) for x in (done, silent, lost, lateknown, real)] == ["ended", "no_gps", "no_gps", "late_start", "likely_ghost"]
-    assert len(w.get("/api/ghosts")["ghosts"]) == 1
+    assert [status(w, x[0]) for x in (done, silent, lost, lateknown)] == ["ended", "no_gps", "no_gps", "late_start"]
+    assert status(w, real[0]) in ("overdue", "likely_ghost")
+
+
+def chain(w, n=3):
+    """The later trips of one bus's day on a line that reports: n trips that should have run already, then one due soon."""
+    P, o = w.api.PACK, w.api.nc.origin(DAY)
+    for L in w.api.RUNS(DAY).values():
+        past = [x for x in L if o + x[1] < NOW - 300]
+        nxt = [x for x in L if NOW + 300 < o + x[0] < NOW + 1200]
+        t = P.trip(nxt[0][2]) if nxt else None
+        if t is not None and len(past) >= n and len(past) + 1 == L.index(nxt[0]) + 1 and w.api.NOSHOW.tracked(t.route) and len(t.seq) >= 10 and all(b - a > 1500 for a, b, _ in past[-n:]):
+            return past, t, o + t.start + t.off
+    raise AssertionError("no such run")
+
+
+def test_a_ghost_is_known_before_it_is_due_when_its_bus_missed_earlier_trips(w):
+    """The point of the no-show model: nobody ran this bus's earlier trips, so nobody will run the next one."""
+    past, t, sched = chain(w)
+    w.add(t, sched, bus=False, assigned=False)
+    assert status(w, t) == "upcoming"                                      # one look at the network says nothing
+    o = w.api.nc.origin(DAY)
+    for at in range(int(o + past[0][0]), NOW, 300):                        # a morning of looks, none with a bus on them
+        w.api.MEMORY.add(at, {}, 500)
+    w.advance(30)
+    x = next(x for x in w.api.snapshot()["trips"] if x["trip"] == t.trip_id)
+    assert x["status"] == "likely_ghost" and x["risk"] > .9 and x["missed"] >= 3
+    g = w.get("/api/ghosts")["ghosts"][0]
+    assert g["trip"] == t.trip_id and g["minutes_overdue"] < 0 and g["trips_missed_before"] == x["missed"]
+    a = next(a for a in w.get(f"/api/arrivals?stop_id={w.api.PACK.meta['stops'][t.stop[3]]}")["arrivals"] if a["trip"] == t.trip_id)
+    assert a["status"] == "likely_ghost" and a["missed"] == x["missed"] and a["risk"] > .9
+    # the same morning, but its bus did show up for the last trip: nothing to fear
+    w.api.MEMORY.add(NOW - 400, {DAY: {past[-1][2]: NOW - 400}}, 500)
+    w.advance(30)
+    assert status(w, t) == "upcoming"
+
+
+def test_a_line_that_runs_without_gps_is_never_called_a_ghost(w):
+    P, o = w.api.PACK, w.api.nc.origin(DAY)
+    dark, on = {r for r, share in w.api.NOSHOW.rates.items() if share < w.api.ns.TRACKED}, P.services(DAY)
+    t = next(t for t in map(P.trip, P.ix) if t.route in dark and on[t.svc] and o + t.start < NOW - 300 and o + t.start + t.off[-1] > NOW + 360)
+    w.add(t, o + t.start + t.off, bus=False, assigned=False)
+    for at in range(o, NOW, 300):
+        w.api.MEMORY.add(at, {}, 500)
+    assert status(w, t) == "untracked" and not w.get("/api/ghosts")["ghosts"]
+
+
+def test_a_dead_feed_is_not_a_city_without_buses(w):
+    """With most buses silent at once the feed is broken: no trip may be called missing because of it."""
+    past, t, sched = chain(w)
+    w.add(t, sched, bus=False, assigned=False)
+    for at in range(int(w.api.nc.origin(DAY) + past[0][0]), NOW, 300):
+        w.api.MEMORY.add(at, {}, 3)                                        # hardly a bus on the feed: not evidence
+    assert w.api.MEMORY.looks == [] and status(w, t) == "upcoming"
+    for _ in range(40):
+        w.add(*w.pick(-1500, -700), bus=False, assigned=False)
+    w.advance(30)
+    assert not w.get("/api/ghosts")["ghosts"]
 
 
 def test_memory_is_shared_between_instances_and_survives_a_broken_cache(w, monkeypatch):
-    box = {f"seen-{DAY}": ["elsewhere"]}
-    store = types.SimpleNamespace(get=box.get, set=lambda k, v, o: box.__setitem__(k, v))
+    looks, box = w.api.looks, {}
+    store = types.SimpleNamespace(get=box.get, set=lambda k, v, o: box.__setitem__(k, json.loads(json.dumps(v))))
     monkeypatch.setattr(w.api, "_cache", lambda: store)
+    looks.put(store, NOW - 600, NOW - 610, {DAY: {"elsewhere": NOW - 640}}, 500)     # another instance, ten minutes ago
+    t, sched = w.pick(-1300, -800)
+    w.add(t, sched)
+    w.advance(200)                                                         # late in the 5-minute slot, and nobody has looked yet
+    w.get("/api/summary")
+    assert w.api.MEMORY.seen[DAY]["elsewhere"] == NOW - 640 and NOW - 610 in w.api.MEMORY.looks
+    mine = box[f"look-{looks.slot(w.t)}"]
+    assert t.trip_id in mine[1][DAY]
+    writes = len(box)
+    for _ in range(20):                                                    # however many riders ask, the slot is written once
+        w.t += 1
+        w.get("/api/summary")
+    assert len(box) == writes
+    monkeypatch.setattr(w.api, "_cache", lambda: 1 / 0)
+    w.advance(300)
+    assert w.get("/api/summary")["buses_reporting"] == 1
+
+
+def test_the_worker_keeps_the_memory_and_a_new_instance_reads_little(w):
+    looks, box, reads = w.api.looks, {}, []
+    store = types.SimpleNamespace(get=lambda k: (reads.append(k), box.get(k))[1], set=lambda k, v, o: box.__setitem__(k, json.loads(json.dumps(v))))
+
+    def feed(at, trips):
+        m = rt.FeedMessage()
+        m.header.gtfs_realtime_version, m.header.timestamp = "2.0", at
+        for k in range(30):
+            v = m.entity.add(id=str(k)).vehicle
+            v.timestamp = at - 15
+            if k < len(trips):
+                v.trip.trip_id, v.trip.start_date = trips[k], DAY
+        return m.SerializeToString()
+    said = [looks.take(store, lambda: feed(at - 5, [f"trip{(at - NOW) // 1800}"]), at) for at in range(NOW, NOW + 5 * 3600, 300)]
+    assert said.count("looked, wrote the day") == 5 and looks.take(store, lambda: 1 / 0, NOW + 5 * 3600 - 300) == "already there"
+    reads.clear()
+    m = looks.Memory()
+    assert looks.catch_up(store, m, NOW + 5 * 3600 - 300)
+    assert len(m.seen[DAY]) == 10 and len(m.looks) == 60 and len(reads) <= 14
+    assert m.between(NOW, NOW + 3600) == 12
+
+
+def test_rider_reports_are_checked_kept_and_read_back(w, monkeypatch):
+    """The whole path, on the platform's own queue service run locally."""
+    import socket
+    import threading
+
+    import uvicorn
+    from vercel.queue.embedded import create_embedded_queue_app
+    from vercel.queue.sync import ALL_DEPLOYMENTS, QueueClient
     t, sched = w.pick(-1300, -800)
     w.add(t, sched)
     w.get("/api/summary")
-    assert box[f"seen-{DAY}"] == sorted(["elsewhere", t.trip_id]) and "elsewhere" in w.api._seen[DAY]
-    w.api._shared["wrote"] = 0
-    monkeypatch.setattr(w.api, "_cache", lambda: 1 / 0)
-    w.advance(30)
-    assert w.get("/api/summary")["buses_reporting"] == 1
+    c, i = TestClient(w.api.app), int(np.searchsorted(sched, NOW)) - 1
+    ok = {"id": "0123456789abcdef", "stop_id": w.api.PACK.meta["stops"][t.stop[i]], "trip": t.trip_id, "day": DAY, "came": True, "said": "tracked", "due": int(sched[i])}
+    post = lambda **k: c.post("/api/report", json={**ok, **k}).status_code
+    assert post() == 501 and w.get("/api/reports")["reports"] == []         # a copy of the site without a queue
+
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        server = uvicorn.Server(uvicorn.Config(create_embedded_queue_app(), log_level="error"))
+        th = threading.Thread(target=server.run, kwargs={"sockets": [s]}, daemon=True)
+        th.start()
+        url = f"http://127.0.0.1:{s.getsockname()[1]}"
+        monkeypatch.setattr(w.api, "report_queue", lambda: QueueClient(base_url=url, token="local-token", region="iad1", deployment=ALL_DEPLOYMENTS))
+        w.api._reported.clear()
+        assert [post(), post(), post(id="f" * 16, came=False)] == [204, 204, 204]
+        assert [post(trip="nope"), post(stop_id="nope"), post(due=NOW - 7200), post(day="20250101"), post(id="x"), post(said="hello")] == [404, 404, 400, 400, 422, 422]
+        for _ in range(2):                                                  # reading takes nothing away
+            r = w.get("/api/reports")["reports"]
+            assert sorted((x["id"], x["came"]) for x in r) == [("0123456789abcdef", True), ("f" * 16, False)]
+        assert r[0]["route"] == t.route_name and r[0]["gps_today"] is True
+        assert set(r[0]) == {*ok, "at", "route", "gps_today", "status_now"}  # nothing about who sent it
+        assert [post(id=f"{k:016x}") for k in range(40)].count(429) >= 10   # nobody can fill the queue
+        server.should_exit = True
+        th.join(5)
 
 
 def test_layover_is_waiting_not_early(w):
@@ -256,7 +376,7 @@ def test_metrics_on_a_fresh_instance(w):
 
 
 def test_site_runs_the_code_the_model_was_trained_with():
-    for f in ("nowcast", "schedpack", "trees", "commute", "obs"):
+    for f in ("nowcast", "noshow", "looks", "schedpack", "trees", "commute", "obs"):
         assert (SITE / "api" / f"_{f}.py").read_text() == (ROOT / "python" / "ghostbus" / f"{f}.py").read_text(), "run deploy/prepare.py"
 
 

@@ -4,15 +4,17 @@ Reads King County Metro's public GTFS-realtime feeds on demand, classifies every
 official feed is predicting, and predicts each arrival with a calibrated range:
 
   tracked       a bus is reporting GPS on this trip (waiting = still at its first stop)
-  upcoming      not due to start yet, or overdue by less than the grace period
+  upcoming      not due to start yet, or only just
+  overdue       should have started, no sign of a bus, and still a fair chance that one comes
   late_start    its bus is still finishing an earlier trip, or the agency itself expects it 10+ min late
   no_gps        there is a bus (one is assigned, or it reported earlier today), but its GPS has gone quiet
-  likely_ghost  15+ min overdue, riders are still shown a future arrival, and nothing says a bus exists:
-                none reports, none is assigned, none was seen on it today
+  likely_ghost  probably not coming: no bus reports, none is assigned, and on past days trips in this situation mostly had
+                none (_noshow.py). Often known before the trip is due, because the same bus already missed earlier trips
+  untracked     a line that often runs without GPS, so no position says nothing
   ended         finished: no predicted stop is left, or its bus is already on its next trip
   canceled      the agency marked it CANCELED
 
-How often a likely ghost really is one is measured by python/ghostbus/alerts_eval.py.
+How often a likely ghost really is one is measured by python/ghostbus/noshow_train.py and alerts_eval.py.
 
 Feeds are cached 20 s per instance and responses carry CDN cache headers, so the agency is
 polled a few times a minute at most, whatever the traffic. If the agency fails, the last good
@@ -46,6 +48,8 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the vendored modules next to this file
 import _commute as cw  # noqa: E402
+import _looks as looks  # noqa: E402
+import _noshow as ns  # noqa: E402
 import _nowcast as nc  # noqa: E402
 import _obs as obs  # noqa: E402
 from _schedpack import Pack  # noqa: E402
@@ -59,7 +63,7 @@ SLOW_REQUEST_S = 3      # requests slower than this are logged
 SLOW_REFRESH_MS = 5000   # health reports trouble above this
 STALE_FEED_S = 90       # shown as stale
 UNUSABLE_FEED_S = 600   # an outage longer than this returns 503 instead of old data
-GRACE_S = 900           # a trip this overdue without a bus is a likely ghost (chosen on Dec 1-2, see alerts_eval.py)
+OVERDUE_S, SILENT_S = 300, 600  # after the start: from when a trip without a bus is overdue; from when its assigned bus should have reported
 AGENCY_LATE_S = 600     # the agency already expects it this late: a late start, not a ghost
 NEARLY_OVER_S = 300     # this close to its scheduled end the agency is about to drop it anyway
 BUSY_ELSEWHERE_S = 600
@@ -74,17 +78,18 @@ ROUTE_NAME = dict(zip(PACK.meta["routes"], PACK.meta["route_names"]))
 
 def _load_model():
     z = np.load(ROOT / "data" / "nowcast.npz")
-    if list(z["features"]) != nc.FEATURES:
+    if list(z["features"]) != nc.FEATURES + nc.HABITS:
         raise RuntimeError("model and feature code disagree")
-    m = {"widen": z["widen"], "info": json.loads(str(z["info"]))}
+    m = {"widen": z["widen"], "info": json.loads(str(z["info"])), "habits": nc.Habits.load(z)}
     for k in z.files:
-        if "." in k:
+        if "." in k and not k.startswith("habit."):
             a, b = k.split(".")
             m.setdefault(a, {})[b] = z[k]
     return m
 
 
 MODEL = _load_model()
+NOSHOW, RUNS = ns.Model(ROOT / "data" / "noshow.npz", predict), ns.Runs(PACK)
 ARCHIVE = ROOT / "data" / "ghostdb.tar"  # past positions for /api/query; not in git, so a copy built from a clone has none
 app = FastAPI(title="Ghost Bus Live")
 
@@ -156,10 +161,8 @@ def _fetch(url: str) -> bytes:
             time.sleep(0.3)
 
 
-# Which trips have had a bus today. One snapshot cannot tell a bus that lost its GPS from one that never came.
-_seen: dict[str, dict[str, int]] = {}  # service day -> {trip: last report}
-_shared = {"wrote": 0.0, "ok": False}
-REMEMBER_S = 240
+MEMORY = looks.Memory()  # which trips have had a bus today; worker.py keeps it going when nobody visits
+_shared = {"slot": -1, "tried": 0.0, "ok": False}
 
 
 def _cache():
@@ -172,36 +175,40 @@ def _cache():
 ERRORS = obs.Errors(cache=lambda: _cache())
 
 
-def remember(now: int, on: dict) -> None:
-    """Note the trips that have a bus, and swap notes with the other serverless instances every few minutes."""
-    for (trip, day), v in on.items():
-        if day:
-            d = _seen.setdefault(day, {})
-            d[trip] = max(d.get(trip, 0), v["ts"])
-    for day in sorted(_seen)[:-2]:
-        del _seen[day]
+def remember(now: int, veh: dict) -> None:
+    """Note what this look at the network shows. Once per 5-minute slot, take in what the other instances and the worker saw."""
+    seen = looks.on_trips(veh.values())
+    MEMORY.add(now, seen, len(veh))
     t = time.time()
-    if t - _shared["wrote"] < REMEMBER_S:
+    if looks.slot(t) == _shared["slot"] or t - _shared["tried"] < 60:
         return
-    _shared["wrote"] = t
+    _shared["tried"] = t
     try:
-        c = _cache()
-        for day in list(_seen) if c else ():
-            for trip in c.get(f"seen-{day}") or ():
-                _seen[day].setdefault(trip, 0)
-            c.set(f"seen-{day}", sorted(_seen[day]), {"ttl": 36 * 3600, "tags": ["seen"]})
+        if c := _cache():
+            if looks.catch_up(c, MEMORY, t):
+                _shared["slot"] = looks.slot(t)
+            elif t % looks.SLOT_S > 120:  # the worker should have looked by now
+                looks.put(c, t, now, seen, len(veh))
+                _shared["slot"] = looks.slot(t)
+        else:
+            MEMORY.forget(t)
         _shared["ok"] = bool(c)
-    except Exception as e:  # a missing memory makes the ghost list longer, never the site unavailable
+    except Exception as e:  # a missing memory makes the ghost list shorter, never the site unavailable
         inc("ghostbus_shared_memory_errors_total", reason=type(e).__name__)
         obs.log("warning", "shared_memory_failed", error=type(e).__name__)
 
 
-def trip_status(u: dict, s, b_on, now: int, veh: dict, active: dict, start: int | None, end: int | None) -> str:
+def trip_status(u: dict, s, b_on, now: int, veh: dict, active: dict, start: int | None, end: int | None, risk: float | None = None) -> str:
+    """risk: the chance that no bus comes, when the no-show model has something to say about this trip."""
     if u["canceled"]:
         return "canceled"
     if b_on is not None:
         return "tracked"
     ahead = [(q, a) for q, a in u["stops"] if a > now]
+    if start is not None and not NOSHOW.tracked(u["route"]):
+        return "untracked" if ahead else "ended"
+    if risk is not None and risk >= NOSHOW.bar:
+        return "likely_ghost"  # often before it is due
     if start is None or now < start:
         return "upcoming"
     if not ahead or any(st > s.start for st in active.get(int(PACK.trip_block[PACK.ix[s.trip_id]]), ())):
@@ -209,19 +216,17 @@ def trip_status(u: dict, s, b_on, now: int, veh: dict, active: dict, start: int 
     asg = veh.get(u["vehicle"]) if u["vehicle"] else None
     if asg is not None and asg["trip"] and asg["trip"] != u["trip"] and now - asg["ts"] < BUSY_ELSEWHERE_S:
         return "late_start"
-    if s.trip_id in _seen.get(u["start_date"], ()):
+    if s.trip_id in MEMORY.seen.get(u["start_date"], ()):
         return "no_gps"
-    if now < start + 600:
+    if now < start + OVERDUE_S:
         return "upcoming"
     if u["vehicle"]:
-        return "no_gps"
+        return "no_gps" if now >= start + SILENT_S else "upcoming"
     q, a = min(ahead)
     i = int(np.searchsorted(s.seq, q))
     if i < len(s.seq) and a - (start + s.off[i]) >= AGENCY_LATE_S:
         return "late_start"
-    if now < start + GRACE_S or now > end - NEARLY_OVER_S:
-        return "upcoming" if now <= end - NEARLY_OVER_S else "ended"
-    return "likely_ghost"
+    return "overdue" if now <= end - NEARLY_OVER_S else "ended"
 
 
 def _refresh() -> dict:
@@ -243,7 +248,8 @@ def _refresh() -> dict:
     now = tt  # the clock the model was trained on
     buses = nc.buses_in(PACK, now, veh, ups)
     on = {(v["trip"], v["start_date"]): v for v in veh.values() if v["trip"]}
-    remember(now, on)
+    remember(now, veh)
+    risk = NOSHOW.judge(PACK, RUNS, nc.origin, now, veh, ups, MEMORY)
     active: dict[int, list] = {}  # block (the trips one bus runs in a day) -> start times of its trips that have a bus now
     for v in veh.values():
         k = PACK.ix.get(v["trip"])
@@ -259,12 +265,13 @@ def _refresh() -> dict:
             o = nc.origin(u["start_date"]) + s.start
             start, end = int(o), int(o + s.off[-1])
         bus, b = on.get(key), buses.get(key)
-        status = trip_status(u, s, bus, now, veh, active, start, end)
+        chance, missed = risk.get(key, (None, 0))
+        status = trip_status(u, s, bus, now, veh, active, start, end, chance)
         d = nc.current_delay(b) if b is not None else None
         trips.append({"trip": u["trip"], "start_date": u["start_date"], "route_id": u["route"], "route": ROUTE_NAME.get(u["route"], u["route"]),
                       "headsign": s.head if s else "", "status": status, "delay_s": None if d is None else round(d),
                       "waiting": bool(b is not None and b.at_terminal), "sched_start": start, "sched_end": end,
-                      "bus": bus, "b": b, "sched": s, "stops": u["stops"]})
+                      "bus": bus, "b": b, "sched": s, "stops": u["stops"], "risk": chance, "missed": missed, "assigned": bool(u["vehicle"])})
     inc("ghostbus_feed_refresh_total")
     return {"at": time.time(), "feed_ts": min(vt, tt), "now": now, "trips": trips, "vehicles": veh, "ctx": nc.context(list(buses.values())),
             "unmatched": unmatched, "duplicates": dup, "refresh_ms": round((time.perf_counter() - t) * 1000, 1),
@@ -323,6 +330,7 @@ def predicted(s: dict, t: dict) -> dict[int, tuple]:
         k, X = nc.features(b, s["ctx"])
         out = {}
         if len(k):
+            X = np.hstack([X, MODEL["habits"].of(b, k, PACK.meta["stops"])])
             off = b.eta[k]
             h = (off - b.now) / 60
             w = MODEL["widen"][np.clip(np.searchsorted(BANDS, h, "right") - 1, 0, len(BANDS) - 2)]
@@ -423,7 +431,8 @@ def route(route: str = Query(..., max_length=60)):
 def ghosts():
     s = snapshot()
     out = [{"route": t["route"], "headsign": t["headsign"], "trip": t["trip"], "sched_start": t["sched_start"],
-            "minutes_overdue": round((s["now"] - t["sched_start"]) / 60)} for t in s["trips"] if t["status"] == "likely_ghost"]
+            "minutes_overdue": round((s["now"] - t["sched_start"]) / 60), "chance_pct": round(100 * t["risk"]), "trips_missed_before": t["missed"]}
+           for t in s["trips"] if t["status"] == "likely_ghost"]
     out.sort(key=lambda g: (g["route"], g["sched_start"]))
     return cached({**meta(s), "ghosts": out})
 
@@ -502,7 +511,8 @@ def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(
             out.append({"trip": t["trip"], "route": t["route"], "headsign": t["headsign"], "status": t["status"], "waiting": t["waiting"],
                         "official": eta, "ours": p[0] if p else None, "early": p[1] if p else None, "late": p[2] if p else None,
                         "delay_min": mins(t["delay_s"]), "departs": t["sched_start"] if t["waiting"] else None,
-                        "report_ts": t["bus"]["ts"] if t["bus"] else None})
+                        "report_ts": t["bus"]["ts"] if t["bus"] else None, "day": t["start_date"], "start": t["sched_start"],
+                        "risk": None if t["risk"] is None else round(t["risk"], 2), "missed": t["missed"], "full": t["bus"]["full"] if t["bus"] else None})
     out.sort(key=lambda a: a["ours"] or a["official"])
     extra = {}
     if route:
@@ -543,7 +553,7 @@ def commute_state(s: dict, si: int, rids: list[int], hhmm: str, now: float) -> d
     t = s["by_trip"].get(tid)
     eta = predicted(s, t).get(i) if t is not None and t["status"] == "tracked" else None
     official = by_stop(t).get(i) if t is not None else None
-    out = {"state": cw.judge(t, i, sched, eta, official), "official": official, "trip": tid, "headsign": head, "sched": sched}
+    out = {"state": cw.judge(t, i, sched, eta, official), "official": official, "trip": tid, "headsign": head, "sched": sched, "missed": t["missed"] if t is not None else 0}
     if t is None and now > sched + 120:
         out["state"] = "passed"
     if eta:
@@ -683,6 +693,73 @@ def commute_stats():
     return cached(out, s_maxage=300)
 
 
+# ---------------------------------------------------------------- rider reports
+# GPS cannot say whether a silent bus came. A rider at the stop can. Reports carry no name, address or device; they wait in the
+# platform's queue for 7 days, where scripts/monitor.py collects them, and scripts/reports.py compares them with what we said.
+REPORTS, REPORT_DAYS = "reports", 7
+_reported: list[float] = []
+
+
+def report_queue():
+    """One place for the reports of every deployment and instance; None on a copy of the site without the platform's queue."""
+    if not os.environ.get("VERCEL"):
+        return None
+    from vercel.queue.sync import ALL_DEPLOYMENTS, QueueClient
+    return QueueClient(region="iad1", deployment=ALL_DEPLOYMENTS)
+
+
+class Report(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{16}$")      # random, made by the page for this one answer: a repeat is dropped
+    stop_id: str = Field(max_length=20)
+    trip: str = Field(max_length=40)
+    day: str = Field(pattern=r"^\d{8}$")
+    came: bool
+    said: Literal["tracked", "upcoming", "overdue", "likely_ghost", "untracked", "late_start", "no_gps", "canceled"]  # what the page showed last
+    due: int                                         # and the time it gave
+
+
+@app.post("/api/report", status_code=204)
+def report(body: Report):
+    """Did the bus come? Only for a bus that was due here within the last hour."""
+    now, t, si = time.time(), PACK.trip(body.trip), PACK.stop_index.get(body.stop_id)
+    if t is None or si is None or si not in t.stop:
+        raise HTTPException(404, "that bus does not serve this stop")
+    if not now - 3600 <= body.due <= now + 600 or body.day not in (service_day(now), service_day(now, -1)):
+        raise HTTPException(400, "Reports are for buses due within the last hour.")
+    _reported[:] = [x for x in _reported if now - x < 60]
+    if len(_reported) >= 30:
+        raise HTTPException(429, "Too many reports at once. Try again in a minute.")
+    _reported.append(now)
+    live = _feed.get("by_trip", {}).get(body.trip)
+    row = {**body.model_dump(), "at": int(now), "route": t.route_name, "gps_today": body.trip in MEMORY.seen.get(body.day, ()), "status_now": live["status"] if live else None}
+    q = report_queue()
+    if q is None:
+        raise HTTPException(501, "This copy of the site has nowhere to keep reports.")
+    from vercel.queue.sync import DuplicateIdempotencyKeyError, QueueError
+    try:
+        q.send(REPORTS, row, retention=REPORT_DAYS * 86400, idempotency_key=body.id)
+    except DuplicateIdempotencyKeyError:
+        return  # the same answer again: already kept
+    except QueueError as e:
+        obs.log("error", "report_not_saved", error=type(e).__name__, group=ERRORS.add("server", f"{type(e).__name__} saving a report", obs.where(e)))
+        raise HTTPException(503, "Your report could not be saved right now.")
+    inc("ghostbus_rider_reports_total", came=str(body.came))
+
+
+@app.get("/api/reports")
+def reports():
+    """Every report of the last 7 days, as sent. Reading them removes nothing."""
+    out, q = {}, report_queue()
+    if q is not None:
+        group = f"read-{secrets.token_hex(6)}"  # a new reader starts at the oldest message still kept
+        for _ in range(100):
+            got = [d.accept().payload for d in q.poll(REPORTS, group, limit=10)]  # accepted, never acknowledged
+            if not got:
+                break
+            out |= {r["id"]: r for r in got}
+    return cached({"days": REPORT_DAYS, "reports": sorted(out.values(), key=lambda r: r["at"])}, s_maxage=600)
+
+
 # ---------------------------------------------------------------- health
 @app.get("/api/health")
 def health():
@@ -706,7 +783,7 @@ def health():
         tot = {k[0]: 0.0 for k in _count}
         for k, v in _count.items():
             tot[k[0]] += v
-    body = {"ok": ok, "checks": checks, "model": MODEL["info"], "memory": {"shared": _shared["ok"], "trips_seen_today": len(_seen.get(service_day(time.time()), ()))}, "refresh_ms": s and s["refresh_ms"],
+    body = {"ok": ok, "checks": checks, "model": MODEL["info"], "memory": {"shared": _shared["ok"], "trips_seen_today": len(MEMORY.seen.get(service_day(time.time()), ())), "looks_today": MEMORY.between(nc.origin(service_day(time.time())), time.time() + 60)}, "refresh_ms": s and s["refresh_ms"],
             "reports_last_poll": s and len(s["vehicles"]), "duplicates_last_poll": s and s["duplicates"],
             "instance": {"id": INSTANCE, "uptime_s": round(time.time() - STARTED), "requests": reqs, "totals": tot},
             "version": os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7] or os.environ.get("VERCEL_DEPLOYMENT_ID", "local")}

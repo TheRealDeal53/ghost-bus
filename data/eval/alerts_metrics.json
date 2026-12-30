@@ -5,283 +5,398 @@
   "first_check_min": 20.0
  },
  "ghosts": {
-  "trips_followed": 7695,
-  "flagged": 42,
+  "trips_followed": 10888,
+  "flagged": 31,
   "no_bus_ever_reported": {
-   "right": 32,
-   "of": 42,
-   "pct": 76.2,
+   "right": 24,
+   "of": 31,
+   "pct": 77.4,
    "ci": [
-    61.5,
-    86.5
+    60.2,
+    88.6
    ]
   },
-  "weighted_by_time_shown": 90.0,
+  "weighted_by_time_shown": 93.2,
   "no_bus_within_10_min": {
-   "right": 35,
-   "of": 42,
-   "pct": 83.3,
+   "right": 26,
+   "of": 31,
+   "pct": 83.9,
    "ci": [
-    69.4,
-    91.7
+    67.4,
+    92.9
    ]
   },
   "bus_appeared_later": {
-   "trips": 9,
-   "median_min_after_flag": 5.3
+   "trips": 7,
+   "median_min_after_flag": 5.6
   },
-  "trips_with_no_gps_at_all": 130,
+  "trips_with_no_gps_at_all": 40,
   "of_those_flagged": {
-   "right": 32,
-   "of": 130,
-   "pct": 24.6,
+   "right": 24,
+   "of": 40,
+   "pct": 60.0,
    "ci": [
-    18.0,
-    32.7
+    44.6,
+    73.7
    ]
   },
+  "flagged_before_due": {
+   "right": 13,
+   "of": 40,
+   "pct": 32.5,
+   "ci": [
+    20.1,
+    48.0
+   ]
+  },
+  "flagged_within_5_min": {
+   "right": 22,
+   "of": 40,
+   "pct": 55.0,
+   "ci": [
+    39.8,
+    69.3
+   ]
+  },
+  "not_counted_without_gps": {
+   "on_lines_that_often_run_without_gps": 102,
+   "assigned_bus_stayed_silent": 26
+  },
   "unflagged_why": {
-   "canceled": 6,
-   "no_gps": 23,
-   "late_start": 50,
-   "not listed long enough": 19
+   "late_start": 6,
+   "not listed long enough": 10
   },
   "by_day": {
-   "20261201": {
-    "right": 18,
-    "of": 24,
-    "pct": 75.0,
+   "20261228": {
+    "right": 10,
+    "of": 12,
+    "pct": 83.3,
     "ci": [
-     55.1,
-     88.0
+     55.2,
+     95.3
     ]
    },
-   "20261202": {
-    "right": 3,
-    "of": 3,
-    "pct": 100.0,
+   "20261229": {
+    "right": 14,
+    "of": 19,
+    "pct": 73.7,
     "ci": [
-     43.8,
-     100.0
-    ]
-   },
-   "20261214": {
-    "right": 11,
-    "of": 15,
-    "pct": 73.3,
-    "ci": [
-     48.0,
-     89.1
+     51.2,
+     88.2
     ]
    }
   }
  },
  "alerts": {
-  "commutes": 3278,
-  "outcome_known": 3046,
-  "sent": 849,
+  "commutes": 10715,
+  "outcome_known": 10043,
+  "sent": 2699,
   "right": {
-   "right": 717,
-   "of": 849,
-   "pct": 84.5,
+   "right": 2406,
+   "of": 2699,
+   "pct": 89.1,
    "ci": [
-    81.9,
-    86.7
+    87.9,
+    90.3
    ]
   },
   "by_kind": {
    "canceled": {
-    "right": 3,
-    "of": 3,
+    "right": 15,
+    "of": 15,
     "pct": 100.0,
     "ci": [
-     43.8,
+     79.6,
      100.0
     ],
-    "median_lead_min": 20.0
+    "median_lead_min": 19.6
    },
    "missing": {
-    "right": 3,
-    "of": 4,
-    "pct": 75.0,
+    "right": 23,
+    "of": 26,
+    "pct": 88.5,
     "ci": [
-     30.1,
-     95.4
+     71.0,
+     96.0
     ],
-    "median_lead_min": 8.1
+    "median_lead_min": 19.7
    },
    "not_left": {
-    "right": 9,
-    "of": 9,
+    "right": 25,
+    "of": 25,
     "pct": 100.0,
     "ci": [
-     70.1,
+     86.7,
      100.0
     ],
-    "median_lead_min": 3.6
+    "median_lead_min": 12.1
    },
    "late": {
-    "right": 488,
-    "of": 544,
-    "pct": 89.7,
+    "right": 1295,
+    "of": 1419,
+    "pct": 91.3,
     "ci": [
-     86.9,
-     92.0
+     89.7,
+     92.6
     ],
-    "median_lead_min": 8.3
+    "median_lead_min": 8.2
    },
    "early": {
-    "right": 214,
-    "of": 289,
-    "pct": 74.0,
+    "right": 1048,
+    "of": 1214,
+    "pct": 86.3,
     "ci": [
-     68.7,
-     78.8
+     84.3,
+     88.1
     ],
-    "median_lead_min": 15.5
+    "median_lead_min": 15.6
    }
   },
   "caught": {
    "5+ min late": {
-    "right": 358,
-    "of": 519,
-    "pct": 69.0,
+    "right": 960,
+    "of": 1360,
+    "pct": 70.6,
     "ci": [
-     64.9,
-     72.8
+     68.1,
+     72.9
     ]
    },
    "2+ min early": {
-    "right": 177,
-    "of": 243,
-    "pct": 72.8,
+    "right": 870,
+    "of": 1071,
+    "pct": 81.2,
     "ci": [
-     66.9,
-     78.0
+     78.8,
+     83.5
     ]
    },
    "no bus reported": {
-    "right": 8,
-    "of": 33,
-    "pct": 24.2,
+    "right": 42,
+    "of": 166,
+    "pct": 25.3,
     "ci": [
-     12.8,
-     41.0
+     19.3,
+     32.4
     ]
    }
   },
   "quiet_when_fine": {
-   "right": 1448,
-   "of": 1568,
-   "pct": 92.3,
+   "right": 4850,
+   "of": 5122,
+   "pct": 94.7,
    "ci": [
-    90.9,
-    93.6
+    94.0,
+    95.3
    ]
   }
  },
  "alerts_by_day": {
-  "20261214": {
-   "commutes": 3278,
-   "outcome_known": 3046,
-   "sent": 849,
+  "20261228": {
+   "commutes": 4413,
+   "outcome_known": 4151,
+   "sent": 1128,
    "right": {
-    "right": 717,
-    "of": 849,
-    "pct": 84.5,
+    "right": 1004,
+    "of": 1128,
+    "pct": 89.0,
     "ci": [
-     81.9,
-     86.7
+     87.0,
+     90.7
     ]
    },
    "by_kind": {
     "canceled": {
-     "right": 3,
-     "of": 3,
+     "right": 4,
+     "of": 4,
      "pct": 100.0,
      "ci": [
-      43.8,
+      51.0,
       100.0
      ],
-     "median_lead_min": 20.0
+     "median_lead_min": 11.8
     },
     "missing": {
-     "right": 3,
-     "of": 4,
-     "pct": 75.0,
+     "right": 9,
+     "of": 11,
+     "pct": 81.8,
      "ci": [
-      30.1,
-      95.4
+      52.3,
+      94.9
      ],
-     "median_lead_min": 8.1
+     "median_lead_min": 19.7
     },
     "not_left": {
-     "right": 9,
-     "of": 9,
+     "right": 13,
+     "of": 13,
      "pct": 100.0,
      "ci": [
-      70.1,
+      77.2,
       100.0
      ],
-     "median_lead_min": 3.6
+     "median_lead_min": 12.1
     },
     "late": {
-     "right": 488,
-     "of": 544,
-     "pct": 89.7,
+     "right": 474,
+     "of": 521,
+     "pct": 91.0,
      "ci": [
-      86.9,
-      92.0
+      88.2,
+      93.1
      ],
-     "median_lead_min": 8.3
+     "median_lead_min": 8.0
     },
     "early": {
-     "right": 214,
-     "of": 289,
-     "pct": 74.0,
+     "right": 504,
+     "of": 579,
+     "pct": 87.0,
      "ci": [
-      68.7,
-      78.8
+      84.1,
+      89.5
      ],
-     "median_lead_min": 15.5
+     "median_lead_min": 15.6
     }
    },
    "caught": {
     "5+ min late": {
-     "right": 358,
-     "of": 519,
-     "pct": 69.0,
+     "right": 354,
+     "of": 517,
+     "pct": 68.5,
      "ci": [
-      64.9,
-      72.8
+      64.3,
+      72.3
      ]
     },
     "2+ min early": {
-     "right": 177,
-     "of": 243,
-     "pct": 72.8,
+     "right": 426,
+     "of": 524,
+     "pct": 81.3,
      "ci": [
-      66.9,
-      78.0
+      77.7,
+      84.4
      ]
     },
     "no bus reported": {
-     "right": 8,
-     "of": 33,
-     "pct": 24.2,
+     "right": 15,
+     "of": 56,
+     "pct": 26.8,
      "ci": [
-      12.8,
-      41.0
+      17.0,
+      39.6
      ]
     }
    },
    "quiet_when_fine": {
-    "right": 1448,
-    "of": 1568,
-    "pct": 92.3,
+    "right": 1959,
+    "of": 2070,
+    "pct": 94.6,
     "ci": [
-     90.9,
-     93.6
+     93.6,
+     95.5
+    ]
+   }
+  },
+  "20261229": {
+   "commutes": 6302,
+   "outcome_known": 5892,
+   "sent": 1571,
+   "right": {
+    "right": 1402,
+    "of": 1571,
+    "pct": 89.2,
+    "ci": [
+     87.6,
+     90.7
+    ]
+   },
+   "by_kind": {
+    "canceled": {
+     "right": 11,
+     "of": 11,
+     "pct": 100.0,
+     "ci": [
+      74.1,
+      100.0
+     ],
+     "median_lead_min": 19.9
+    },
+    "missing": {
+     "right": 14,
+     "of": 15,
+     "pct": 93.3,
+     "ci": [
+      70.2,
+      98.8
+     ],
+     "median_lead_min": 19.5
+    },
+    "not_left": {
+     "right": 12,
+     "of": 12,
+     "pct": 100.0,
+     "ci": [
+      75.7,
+      100.0
+     ],
+     "median_lead_min": 14.0
+    },
+    "late": {
+     "right": 821,
+     "of": 898,
+     "pct": 91.4,
+     "ci": [
+      89.4,
+      93.1
+     ],
+     "median_lead_min": 8.4
+    },
+    "early": {
+     "right": 544,
+     "of": 635,
+     "pct": 85.7,
+     "ci": [
+      82.7,
+      88.2
+     ],
+     "median_lead_min": 15.6
+    }
+   },
+   "caught": {
+    "5+ min late": {
+     "right": 606,
+     "of": 843,
+     "pct": 71.9,
+     "ci": [
+      68.8,
+      74.8
+     ]
+    },
+    "2+ min early": {
+     "right": 444,
+     "of": 547,
+     "pct": 81.2,
+     "ci": [
+      77.7,
+      84.2
+     ]
+    },
+    "no bus reported": {
+     "right": 27,
+     "of": 110,
+     "pct": 24.5,
+     "ci": [
+      17.5,
+      33.4
+     ]
+    }
+   },
+   "quiet_when_fine": {
+    "right": 2891,
+    "of": 3052,
+    "pct": 94.7,
+    "ci": [
+     93.9,
+     95.5
     ]
    }
   }

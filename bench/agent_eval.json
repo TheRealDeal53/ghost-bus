@@ -1,0 +1,563 @@
+{
+ "before": {
+  "at": "2026-12-14 17:30",
+  "model": "qwen2.5:7b",
+  "tools": true,
+  "right": 20,
+  "questions": 42,
+  "by_kind": {
+   "ghosts today": [
+    2,
+    6
+   ],
+   "how many late": [
+    6,
+    6
+   ],
+   "is it coming": [
+    1,
+    6
+   ],
+   "latest bus": [
+    6,
+    6
+   ],
+   "minutes away": [
+    2,
+    6
+   ],
+   "which first": [
+    2,
+    6
+   ],
+   "why late": [
+    1,
+    6
+   ]
+  },
+  "seconds_p50": 5.95,
+  "replies": [
+   {
+    "kind": "minutes away",
+    "q": "How many minutes until the next 222 to Cottage Lake Education Hill at NE 24th St & 160th Ave NE? Just the number.",
+    "want": 3.7,
+    "got": "The next 222 bus to Cottage Lake Education Hill will arrive in about 4 minutes.",
+    "seconds": 23.8,
+    "tools": [
+     "find_stop({\"query\": \"NE 24th St & 160th Ave NE\"})",
+     "arrivals({\"stop_id\": \"68372\"})"
+    ],
+    "right": true,
+    "route": "222"
+   },
+   {
+    "kind": "is it coming",
+    "q": "Is the next 545 to Downtown Seattle at 5th and Weller really coming? Start with yes or no.",
+    "want": "no",
+    "got": "It looks like there are no stops named \"5th and Weller\" in the system. Could you please provide the correct street names or the name of the nearest intersection?",
+    "seconds": 5.8,
+    "tools": [
+     "find_stop({\"query\": \"5th and Weller\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "latest bus",
+    "q": "How many minutes late is the latest-running 50 right now? Just the number.",
+    "want": 11.116666666666667,
+    "got": "The latest-running 50 bus is currently 11 minutes late.",
+    "seconds": 5.8,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 0, \"route\": \"50\"})"
+    ],
+    "right": true,
+    "route": "50"
+   },
+   {
+    "kind": "which first",
+    "q": "Which comes first at Pine and Broadway, the 12 or the 49? Just the route.",
+    "want": "49",
+    "options": [
+     "12",
+     "49"
+    ],
+    "got": "It seems there's no stop named exactly \"Pine and Broadway\". Could you please provide the full street names or check the direction (north/south, east/west) of Pine and Broadway? This will help me find the correct stop.",
+    "seconds": 6.3,
+    "tools": [
+     "find_stop({\"query\": \"Pine and Broadway\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "why late",
+    "q": "Why is the next 148 to Fairwood S Renton P&R at 168th and 120th late?",
+    "want": "late_start",
+    "got": "It seems there might be a location issue. Could you please provide the correct street names or try again? For example, \"168th and 120th\" might need more specific details.",
+    "seconds": 8.4,
+    "tools": [
+     "find_stop({\"query\": \"168th and 120th\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "minutes away",
+    "q": "How many minutes until the next 31 to Central Magnolia Fremont at Fremont and 34th? Just the number.",
+    "want": 17.1,
+    "got": "It seems there are no stops named \"Fremont and 34th\". Could you please provide the correct street names or direction?",
+    "seconds": 7.8,
+    "tools": [
+     "find_stop({\"query\": \"Fremont and 34th\"})"
+    ],
+    "right": false,
+    "route": "31"
+   },
+   {
+    "kind": "why late",
+    "q": "Why is the next 128 to Admiral District White Center at Orchard and Delridge late?",
+    "want": "late_start",
+    "got": "It seems there are no stops named \"Orchard and Delridge\" in the system. Could you please provide the correct street names or the nearest intersection?",
+    "seconds": 10.3,
+    "tools": [
+     "find_stop({\"query\": \"Orchard and Delridge\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "latest bus",
+    "q": "How many minutes late is the latest-running 183 right now? Just the number.",
+    "want": 7.983333333333333,
+    "got": "The latest-running 183 is currently 7 minutes and 59 seconds late, which is about 8 minutes.",
+    "seconds": 10.2,
+    "tools": [
+     "late_buses({\"route\": \"183\", \"min_delay_minutes\": 0})"
+    ],
+    "right": true,
+    "route": "183"
+   },
+   {
+    "kind": "ghosts today",
+    "q": "How many ghost trips has the 348 had today? Just the number.",
+    "want": 2,
+    "got": "There have been 0 ghost trips for the 348 route today.",
+    "seconds": 7.4,
+    "tools": [
+     "ghost_trips({\"date\": \"20231010\", \"route\": \"348\"})"
+    ],
+    "right": false,
+    "route": "348"
+   },
+   {
+    "kind": "how many late",
+    "q": "How many 915 buses are more than 5 minutes late right now? Just the number.",
+    "want": 1,
+    "got": "There is 1 bus route 915 that is more than 5 minutes late right now.",
+    "seconds": 4.3,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 5, \"route\": \"915\"})"
+    ],
+    "right": true,
+    "route": "915"
+   },
+   {
+    "kind": "how many late",
+    "q": "How many First Hill Streetcar buses are more than 5 minutes late right now? Just the number.",
+    "want": 2,
+    "got": "There are 2 First Hill Streetcar buses more than 5 minutes late right now.",
+    "seconds": 4.1,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 5, \"route\": \"First Hill Streetcar\"})"
+    ],
+    "right": true,
+    "route": "First Hill Streetcar"
+   },
+   {
+    "kind": "how many late",
+    "q": "How many 61 buses are more than 5 minutes late right now? Just the number.",
+    "want": 2,
+    "got": "There are 2 buses of route 61 that are more than 5 minutes late right now.",
+    "seconds": 4.0,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 5, \"route\": \"61\"})"
+    ],
+    "right": true,
+    "route": "61"
+   },
+   {
+    "kind": "how many late",
+    "q": "How many 102 buses are more than 5 minutes late right now? Just the number.",
+    "want": 2,
+    "got": "There are 2 buses of route 102 that are more than 5 minutes late right now.",
+    "seconds": 4.1,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 5, \"route\": \"102\"})"
+    ],
+    "right": true,
+    "route": "102"
+   },
+   {
+    "kind": "why late",
+    "q": "Why is the next 930 to Kingsgate P&R at Kingsgate Park & Ride late?",
+    "want": "late_start",
+    "got": "The next 930 bus to Kingsgate P&R is running about 8 minutes late. The trip started late, likely because the bus ran late on its previous trip. There's no specific cause detected for the delay, but general traffic or boarding delays are common reasons for such delays.\n\nThe next buses are:\n- 225 - 1.8 min - no specific cause detected\n- 256 - 3.0 min - running ahead of schedule\n- 930 - 12.4 min - started late on previous trip\n- 225 - 20.4 min - no specific cause detected\n- 256 - 40.2 min - running about on time\n- 225 - 42.4 min - running about on time\n\nIf you're concerned about the delay, you might want to consider the next 225 or 256 buses, which are running ahead of schedule.",
+    "seconds": 21.1,
+    "tools": [
+     "find_stop({\"query\": \"Kingsgate Park & Ride\"})",
+     "arrivals({\"stop_id\": \"74721\"})"
+    ],
+    "right": true
+   },
+   {
+    "kind": "which first",
+    "q": "Which comes first at Pine and Belmont, the 12 or the 49? Just the route.",
+    "want": "49",
+    "options": [
+     "12",
+     "49"
+    ],
+    "got": "It seems there are no stops named exactly \"Pine and Belmont\". Could you please provide the direction or any nearby cross streets for more accurate results?",
+    "seconds": 4.6,
+    "tools": [
+     "find_stop({\"query\": \"Pine and Belmont\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "minutes away",
+    "q": "How many minutes until the next 331 to Shoreline CC Mountlake Terrace Station at 200th and Burke? Just the number.",
+    "want": 0.4,
+    "got": "It seems there was no stop found with the query \"200th and Burke, Shoreline CC Mountlake Terrace Station\". Could you please provide more specific street names or the exact location?",
+    "seconds": 6.0,
+    "tools": [
+     "find_stop({\"query\": \"200th and Burke\"})",
+     "find_stop({\"query\": \"200th and Burke, Shoreline CC Mountlake Terrace Station\"})"
+    ],
+    "right": false,
+    "route": "331"
+   },
+   {
+    "kind": "is it coming",
+    "q": "Is the next 107 to Beacon Hill Station Rainier Beach Station at S Albro Pl & Stanley Ave S really coming? Start with yes or no.",
+    "want": "yes",
+    "got": "Yes, the next 107 bus to Beacon Hill Station Rainier Beach Station is coming. The first bus is about 1 minute late and the second is about 10 minutes late. Both are likely to arrive as predicted. The delays are due to the bus starting late, likely because it ran late on its previous trip.",
+    "seconds": 16.4,
+    "tools": [
+     "find_stop({\"query\": \"S Albro Pl & Stanley Ave S\"})",
+     "arrivals({\"stop_id\": \"41750\"})"
+    ],
+    "right": true
+   },
+   {
+    "kind": "minutes away",
+    "q": "How many minutes until the next 60 to Westwood Village N Beacon Hill at 9th and Alder? Just the number.",
+    "want": 9.9,
+    "got": "It looks like there are no stops named \"9th and Alder\" in the database. Could you please provide more details about the stop, such as the street names or any nearby landmarks?",
+    "seconds": 5.7,
+    "tools": [
+     "find_stop({\"query\": \"9th and Alder\"})",
+     "find_stop({\"query\": \"9th and Alder\"})"
+    ],
+    "right": false,
+    "route": "60"
+   },
+   {
+    "kind": "which first",
+    "q": "Which comes first at Rainier Ave S & S State St, the 106 or the 7? Just the route.",
+    "want": "7",
+    "options": [
+     "106",
+     "7"
+    ],
+    "got": "The next bus to arrive at Rainier Ave S & S State St is the route 7, followed by the route 106.",
+    "seconds": 13.5,
+    "tools": [
+     "find_stop({\"query\": \"Rainier Ave S & S State St\"})",
+     "arrivals({\"stop_id\": \"8620\"})"
+    ],
+    "right": true
+   },
+   {
+    "kind": "latest bus",
+    "q": "How many minutes late is the latest-running 365 right now? Just the number.",
+    "want": 7.783333333333333,
+    "got": "The latest-running 365 bus is currently 7 minutes and 47 seconds late, which is about 8 minutes.",
+    "seconds": 4.1,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 0, \"route\": \"365\"})"
+    ],
+    "right": true,
+    "route": "365"
+   },
+   {
+    "kind": "ghosts today",
+    "q": "How many ghost trips has the 223 had today? Just the number.",
+    "want": 0,
+    "got": "The 223 route has had 0 ghost trips today.",
+    "seconds": 3.7,
+    "tools": [
+     "ghost_trips({\"route\": \"223\", \"date\": \"20231010\"})"
+    ],
+    "right": true,
+    "route": "223"
+   },
+   {
+    "kind": "ghosts today",
+    "q": "How many ghost trips has the 107 had today? Just the number.",
+    "want": 1,
+    "got": "There have been no ghost trips for the 107 route today.",
+    "seconds": 4.6,
+    "tools": [
+     "ghost_trips({\"date\": \"20231010\", \"route\": \"107\"})"
+    ],
+    "right": false,
+    "route": "107"
+   },
+   {
+    "kind": "latest bus",
+    "q": "How many minutes late is the latest-running 250 right now? Just the number.",
+    "want": 20.6,
+    "got": "The latest-running 250 bus is currently 20 minutes late.",
+    "seconds": 10.6,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 0, \"route\": \"250\"})"
+    ],
+    "right": true,
+    "route": "250"
+   },
+   {
+    "kind": "why late",
+    "q": "Why is the next 24 to West Magnolia at Elliott Ave W & W Prospect St late?",
+    "want": "late_start",
+    "got": "There are no active incidents reported near the Elliott Ave W & W Prospect St stop that would explain the delay. Since there are no upcoming arrivals, it's possible that the bus may not be running as scheduled. \n\nI'll check the trip predictions to see if there's any information about why this trip might be delayed or missing.",
+    "seconds": 20.0,
+    "tools": [
+     "arrivals({\"stop_id\": \"Elliott Ave W & W Prospect St\"})",
+     "incidents({\"active_only\": true})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "latest bus",
+    "q": "How many minutes late is the latest-running 917 right now? Just the number.",
+    "want": 26.316666666666666,
+    "got": "The latest-running 917 is about 26 minutes late.",
+    "seconds": 5.7,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 0, \"route\": \"917\"})"
+    ],
+    "right": true,
+    "route": "917"
+   },
+   {
+    "kind": "which first",
+    "q": "Which comes first at Sunset and Hardie, the 102 or the 107? Just the route.",
+    "want": "102",
+    "options": [
+     "102",
+     "107"
+    ],
+    "got": "It seems there are no stops named exactly \"Sunset and Hardie\". Could you please provide the full street names or the direction you're heading? I can then find the correct stop for you.",
+    "seconds": 6.5,
+    "tools": [
+     "find_stop({\"query\": \"Sunset and Hardie\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "ghosts today",
+    "q": "How many ghost trips has the 545 had today? Just the number.",
+    "want": 1,
+    "got": "There have been no ghost trips for the 545 route today.",
+    "seconds": 5.8,
+    "tools": [
+     "ghost_trips({\"date\": \"20231010\", \"route\": \"545\"})"
+    ],
+    "right": false,
+    "route": "545"
+   },
+   {
+    "kind": "ghosts today",
+    "q": "How many ghost trips has the South Lake Union Streetcar had today? Just the number.",
+    "want": 5,
+    "got": "There have been 0 ghost trips for the South Lake Union Streetcar today.",
+    "seconds": 6.2,
+    "tools": [
+     "ghost_trips({\"date\": \"20231010\", \"route\": \"South Lake Union Streetcar\"})"
+    ],
+    "right": false,
+    "route": "South Lake Union Streetcar"
+   },
+   {
+    "kind": "is it coming",
+    "q": "Is the next 36 to Downtown Seattle N Beacon Hill at Beacon and 15th really coming? Start with yes or no.",
+    "want": "yes",
+    "got": "It seems there might be a location issue. Could you please provide the exact intersection or try another nearby stop?",
+    "seconds": 5.0,
+    "tools": [
+     "find_stop({\"query\": \"Beacon and 15th\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "which first",
+    "q": "Which comes first at Lake City Way NE & NE 113th St, the 61 or the 77? Just the route.",
+    "want": "61",
+    "options": [
+     "61",
+     "77"
+    ],
+    "got": "The next bus at Lake City Way NE & NE 113th St is the 61, arriving in about 0 minutes. The next 77 bus is scheduled to arrive in about 4 minutes.",
+    "seconds": 26.1,
+    "tools": [
+     "find_stop({\"query\": \"Lake City Way NE & NE 113th St\"})",
+     "arrivals({\"stop_id\": \"38620\"})"
+    ],
+    "right": true
+   },
+   {
+    "kind": "ghosts today",
+    "q": "How many ghost trips has the 522 had today? Just the number.",
+    "want": 0,
+    "got": "The 522 route has had 0 ghost trips today.",
+    "seconds": 5.9,
+    "tools": [
+     "ghost_trips({\"route\": \"522\", \"date\": \"20231010\"})"
+    ],
+    "right": true,
+    "route": "522"
+   },
+   {
+    "kind": "why late",
+    "q": "Why is the next 65 to Shoreline South 148th St Station Lake City at 5th Ave NE & NE 152nd St late?",
+    "want": "late_start",
+    "got": "There are no known incidents currently affecting the 65 bus route. Since there are no upcoming arrivals, the bus may be running late or might not be coming at all. \n\nI'll check the trip predictions to see if there's any evidence of why the bus might be late.",
+    "seconds": 17.6,
+    "tools": [
+     "arrivals({\"stop_id\": \"NE 5th & 152nd\"})",
+     "incidents({\"active_only\": true})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "how many late",
+    "q": "How many 545 buses are more than 5 minutes late right now? Just the number.",
+    "want": 1,
+    "got": "There is 1 bus route 545 that is more than 5 minutes late right now.",
+    "seconds": 6.2,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 5, \"route\": \"545\"})"
+    ],
+    "right": true,
+    "route": "545"
+   },
+   {
+    "kind": "minutes away",
+    "q": "How many minutes until the next 40 to Downtown Seattle Ballard at Westlake Ave N & Halladay St? Just the number.",
+    "want": 1.0,
+    "got": "The next bus on route 40 to Downtown Seattle Ballard at Westlake Ave N & Halladay St is in about 1 minute.",
+    "seconds": 17.5,
+    "tools": [
+     "find_stop({\"query\": \"Westlake Ave N & Halladay St\"})",
+     "arrivals({\"stop_id\": \"26535\"})"
+    ],
+    "right": true,
+    "route": "40"
+   },
+   {
+    "kind": "latest bus",
+    "q": "How many minutes late is the latest-running 903 right now? Just the number.",
+    "want": 11.466666666666667,
+    "got": "The latest-running 903 is currently 11 minutes late.",
+    "seconds": 4.7,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 0, \"route\": \"903\"})"
+    ],
+    "right": true,
+    "route": "903"
+   },
+   {
+    "kind": "why late",
+    "q": "Why is the next 45 to Loyal Heights Greenwood at Wallingford and 82nd late?",
+    "want": "late_start",
+    "got": "It seems there are currently no upcoming arrivals for the 45 to Loyal Heights Greenwood at Wallingford and 82nd. This could mean the bus may not be running as scheduled. The next real option might be the 82nd Ave E bus or another route that serves this area. If you need more information, please provide the street names again so I can check for other options.",
+    "seconds": 9.4,
+    "tools": [
+     "arrivals({\"stop_id\": \"Wallingford 82nd Ave E & 24th St\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "is it coming",
+    "q": "Is the next South Lake Union Streetcar to Lake Union at Westlake and 9th-Denny really coming? Start with yes or no.",
+    "want": "no",
+    "got": "It seems there was no stop found with the name \"Westlake and 9th-Denny\". Could you please provide the exact name of the stop or the nearby intersection?",
+    "seconds": 5.6,
+    "tools": [
+     "find_stop({\"query\": \"Westlake and 9th-Denny\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "is it coming",
+    "q": "Is the next South Lake Union Streetcar to Lake Union at Fairview and Campus Drive really coming? Start with yes or no.",
+    "want": "no",
+    "got": "It seems there are no stops named \"Fairview and Campus Drive\" in the database. Could you please provide the correct street names or the nearest intersection?",
+    "seconds": 5.0,
+    "tools": [
+     "find_stop({\"query\": \"Fairview and Campus Drive\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "how many late",
+    "q": "How many 631 buses are more than 5 minutes late right now? Just the number.",
+    "want": 1,
+    "got": "There is 1 bus route 631 that is more than 5 minutes late right now.",
+    "seconds": 5.0,
+    "tools": [
+     "late_buses({\"min_delay_minutes\": 5, \"route\": \"631\"})"
+    ],
+    "right": true,
+    "route": "631"
+   },
+   {
+    "kind": "which first",
+    "q": "Which comes first at 1st and Republican, the 1 or the D Line? Just the route.",
+    "want": "1",
+    "options": [
+     "1",
+     "D Line"
+    ],
+    "got": "It seems there's no stop named exactly \"1st and Republican\". Could you please provide more details or check the street names again?",
+    "seconds": 4.2,
+    "tools": [
+     "find_stop({\"query\": \"1st Ave & Republican\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "is it coming",
+    "q": "Is the next 45 to University Of Washington Medical Center Roosevelt Station at 85th and 20th really coming? Start with yes or no.",
+    "want": "yes",
+    "got": "It seems there was no stop found with the name \"85th and 20th\". Could you please provide more details or check the name again?",
+    "seconds": 5.0,
+    "tools": [
+     "find_stop({\"query\": \"85th and 20th\"})"
+    ],
+    "right": false
+   },
+   {
+    "kind": "minutes away",
+    "q": "How many minutes until the next 161 to Kent Station Seattle Tacoma International Airport at International Blvd & S 170th St? Just the number.",
+    "want": 12.5,
+    "got": "The next A Line bus to Kent Station Seattle-Tacoma International Airport at International Blvd & S 170th St is in about 4 minutes.",
+    "seconds": 14.9,
+    "tools": [
+     "find_stop({\"query\": \"International Blvd & S 170th St\"})",
+     "arrivals({\"stop_id\": \"60910\"})"
+    ],
+    "right": false,
+    "route": "161"
+   }
+  ]
+ }
+}

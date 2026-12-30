@@ -7,12 +7,12 @@ const date = (d) => new Date(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T12
 async function getJSON(url, opts) { const r = await fetch(url, opts), d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong. Try again in a moment."); return d; }
 
 function proof(r) {
-  const f = r.forecast.at_10_min, v = r.forecast.rider_view, g = r.ghost_check.by_day[r.forecast.test_day], c = r.ghost_check, a = r.alerts, again = Object.entries(r.forecast.prospective).pop();
+  const f = r.forecast.at_10_min, v = r.forecast.rider_view, g = r.ghost_check, a = r.alerts, again = Object.entries(r.forecast.prospective).pop();
   $("tested").textContent = `Measured on ${date(r.forecast.test_day)}, a day the model had never seen, about 10 minutes before each bus came.`;
   $("proof").innerHTML = [
     [`${f.improvement_pct}% less error`, "than the official arrival time.", `${f.official_mae_min} min down to ${f.ours_mae_min} min on average, over ${fmt(f.trips)} trips. 95% interval: ${f.improvement_ci.join(" to ")}%.${again ? ` A second test, on ${date(again[0])}, gave ${again[1].improvement_pct}%.` : ""}`],
     [`${v.official.bus_came_2min_before_eta_pct}% → ${v.ours.bus_came_2min_before_eta_pct}%`, "chance the bus comes 2+ minutes before the time shown.", "That is the mistake that makes you miss it."],
-    [`${g.right} of ${g.of}`, "trips it called ghosts never had a bus on GPS.", `A small sample, so the true rate could be ${g.ci.join(" to ")}%. It caught ${c.of_those_flagged.right} of the ${c.of_those_flagged.of} trips without GPS over three days.`],
+    [`${g.right.right} of ${g.right.of}`, "trips it called missing never had a bus on GPS.", `It found ${g.caught.pct}% of the ${g.missing} missing buses in ${g.days} days, ${g.before_due.pct}% before they were due. Our old rule found none that early. Each day was judged by a model that never saw it; the true rate could be ${g.right.ci_by_run.join(" to ")}%.`],
     [`${a.right.pct}%`, "of phone alerts were right.", `From replaying ${fmt(a.outcome_known)} pretend commutes, not real riders. When a bus was fine, it stayed quiet ${a.quiet_when_fine.pct}% of the time.`],
   ].map(([n, p, s]) => `<div><b>${esc(n)}</b><p>${esc(p)}</p><small>${esc(s)}</small></div>`).join("");
   const h = r.forecast.by_horizon, top = Math.max(...h.map((x) => x.official_mae_min)), bar = (x, c, name) => `<div title="${name}: ${x.toFixed(2)} min"><i style="width:${(x / top * 78).toFixed(1)}%;background:var(${c})"></i>${x.toFixed(2)}<span class="sr">minutes, ${name}</span></div>`;

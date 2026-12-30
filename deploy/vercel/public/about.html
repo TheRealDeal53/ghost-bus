@@ -23,7 +23,7 @@
   <ol class="steps">
     <li><b>Is there a bus?</b><p>Every 20 seconds or so it reads where each bus is, and matches it to the trips riders are being promised.</p></li>
     <li><b>When will it get to you?</b><p>A model corrects the official time using where the bus really is, how late it has been running, and the bus ahead of it.</p></li>
-    <li><b>Should you count on it?</b><p>If a trip is 15 minutes overdue and no bus has ever shown up for it, you're told not to wait, and which bus to take instead.</p></li>
+    <li><b>Should you count on it?</b><p>One bus drives a chain of trips. If it already missed some today, the next one probably won't come either, so you're often warned before it's due, and told which bus to take instead.</p></li>
   </ol>
 </section>
 
@@ -55,7 +55,7 @@
 </section>
 
 <section><h2>What it can't do yet</h2>
-  <ul class="limits"><li>A bus with broken GPS looks the same as a bus that isn't there.</li><li>It misses most ghosts on purpose. Telling you a real bus isn't coming would make you miss it, so it speaks up only when it is fairly sure.</li><li>The accuracy above comes from one full day of testing and an afternoon and evening of a second. The live site has been scored only since December 26, 2026: see the <a href="/health">status page</a>.</li><li>It covers King County Metro only.</li></ul>
+  <ul class="limits"><li>A bus with broken GPS looks the same as a bus that isn't there. Only someone at the stop can tell, so after your bus was due we ask if it came.</li><li>It still misses about a third of missing buses. It speaks up only when a missing bus is more likely than not.</li><li>A few lines, like the streetcars, usually run without sharing their location. For those it only shows the timetable.</li><li>It has seen seven days of buses, all in December. The live site has been scored since December 26, 2026: see the <a href="/health">status page</a>.</li><li>It covers King County Metro only.</li></ul>
 </section>
 <footer><p>Built by <a href="https://github.com/TheRealDeal53">TheRealDeal53</a>. <a href="https://github.com/TheRealDeal53/ghost-bus">Source code</a> · <a href="https://github.com/TheRealDeal53/ghost-bus/blob/main/docs/RESULTS.md">Every number and how it was measured</a> · <a href="/health">Live status</a><br>Not affiliated with King County Metro.</p></footer>
 </div>

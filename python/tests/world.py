@@ -98,3 +98,15 @@ def _get(c, u, code):
     r = c.get(u)
     assert r.status_code == code, (u, r.status_code, r.text[:300])
     return json.loads(r.text, parse_constant=lambda x: pytest.fail(f"{u} returned {x}, which is not JSON"))
+
+
+def nobody_came(w, t):
+    """A morning in which the bus that should run trip t was never seen: looks every 5 minutes, all of them empty. Its earlier
+    trips today must have been long enough to be looked at twice; where the run has none, the calendar is given some."""
+    P, o = w.api.PACK, w.api.nc.origin(DAY)
+    run, st = int(P.trip_block[P.ix[t.trip_id]]), t.start
+    day = dict(w.api.RUNS(DAY))
+    day[run] = [(st - 9000, st - 6000, "earlier-1"), (st - 5400, st - 2400, "earlier-2"), (st, st + int(t.off[-1]), t.trip_id)]
+    w.api.RUNS = lambda d: day
+    for at in range(int(o + st - 9000), int(w.t), 300):
+        w.api.MEMORY.add(at, {}, 500)

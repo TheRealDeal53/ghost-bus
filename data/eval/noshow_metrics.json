@@ -1,0 +1,734 @@
+{
+ "model": {
+  "trained_on": [
+   "20261201",
+   "20261202",
+   "20261214",
+   "20261226",
+   "20261227",
+   "20261228",
+   "20261229"
+  ],
+  "exported": "2026-12-29 23:31",
+  "trips": 23106
+ },
+ "situations": [
+  "no bus all day, 2+ trips missed",
+  "no bus all day, 1 trip missed",
+  "bus gone, 1+ trips missed",
+  "run not seen yet",
+  "first trip of the run",
+  "bus seen today",
+  "agency expects it late"
+ ],
+ "steps_min": [
+  -25,
+  -15,
+  -7,
+  -2,
+  2,
+  5,
+  8,
+  12,
+  15,
+  20
+ ],
+ "table_pct": {
+  "no bus all day, 2+ trips missed": [
+   98,
+   98,
+   98,
+   98,
+   100,
+   100,
+   100,
+   100,
+   100,
+   100
+  ],
+  "no bus all day, 1 trip missed": [
+   45,
+   50,
+   53,
+   53,
+   90,
+   90,
+   90,
+   90,
+   96,
+   96
+  ],
+  "bus gone, 1+ trips missed": [
+   26,
+   26,
+   31,
+   35,
+   68,
+   85,
+   89,
+   94,
+   94,
+   94
+  ],
+  "run not seen yet": [
+   1,
+   1,
+   1,
+   1,
+   2,
+   8,
+   23,
+   58,
+   58,
+   58
+  ],
+  "first trip of the run": [
+   1,
+   1,
+   1,
+   1,
+   3,
+   7,
+   16,
+   43,
+   50,
+   50
+  ],
+  "bus seen today": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   4,
+   18,
+   35,
+   53
+  ],
+  "agency expects it late": [
+   4,
+   6,
+   6,
+   7,
+   9,
+   9,
+   9,
+   10,
+   15,
+   30
+  ]
+ },
+ "bar": 0.5,
+ "bars_tried": {
+  "average": {
+   "0.4": {
+    "right_pct": 68.6,
+    "caught_pct": 74.0,
+    "before_due_pct": 48.8,
+    "within_5_min_pct": 61.4,
+    "warnings": 137
+   },
+   "0.45": {
+    "right_pct": 78.0,
+    "caught_pct": 72.4,
+    "before_due_pct": 44.9,
+    "within_5_min_pct": 61.4,
+    "warnings": 118
+   },
+   "0.5": {
+    "right_pct": 86.3,
+    "caught_pct": 69.3,
+    "before_due_pct": 42.5,
+    "within_5_min_pct": 59.1,
+    "warnings": 102
+   },
+   "0.55": {
+    "right_pct": 88.9,
+    "caught_pct": 63.0,
+    "before_due_pct": 38.6,
+    "within_5_min_pct": 59.1,
+    "warnings": 90
+   },
+   "0.6": {
+    "right_pct": 92.9,
+    "caught_pct": 61.4,
+    "before_due_pct": 38.6,
+    "within_5_min_pct": 52.8,
+    "warnings": 84
+   },
+   "0.65": {
+    "right_pct": 94.0,
+    "caught_pct": 61.4,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 48.8,
+    "warnings": 83
+   },
+   "0.7": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 36.2,
+    "within_5_min_pct": 47.2,
+    "warnings": 82
+   },
+   "0.75": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 35.4,
+    "within_5_min_pct": 43.3,
+    "warnings": 82
+   },
+   "0.8": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 33.9,
+    "within_5_min_pct": 37.8,
+    "warnings": 82
+   },
+   "0.85": {
+    "right_pct": 96.3,
+    "caught_pct": 61.4,
+    "before_due_pct": 33.1,
+    "within_5_min_pct": 34.6,
+    "warnings": 81
+   },
+   "0.9": {
+    "right_pct": 97.2,
+    "caught_pct": 55.1,
+    "before_due_pct": 22.0,
+    "within_5_min_pct": 33.9,
+    "warnings": 72
+   },
+   "0.95": {
+    "right_pct": 100.0,
+    "caught_pct": 40.2,
+    "before_due_pct": 0.0,
+    "within_5_min_pct": 17.3,
+    "warnings": 51
+   }
+  },
+  "table": {
+   "0.4": {
+    "right_pct": 62.8,
+    "caught_pct": 77.2,
+    "before_due_pct": 48.8,
+    "within_5_min_pct": 61.4,
+    "warnings": 156
+   },
+   "0.45": {
+    "right_pct": 62.8,
+    "caught_pct": 73.2,
+    "before_due_pct": 48.8,
+    "within_5_min_pct": 61.4,
+    "warnings": 148
+   },
+   "0.5": {
+    "right_pct": 63.9,
+    "caught_pct": 72.4,
+    "before_due_pct": 48.8,
+    "within_5_min_pct": 61.4,
+    "warnings": 144
+   },
+   "0.55": {
+    "right_pct": 78.8,
+    "caught_pct": 61.4,
+    "before_due_pct": 40.9,
+    "within_5_min_pct": 61.4,
+    "warnings": 99
+   },
+   "0.6": {
+    "right_pct": 85.7,
+    "caught_pct": 61.4,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 55.9,
+    "warnings": 91
+   },
+   "0.65": {
+    "right_pct": 88.6,
+    "caught_pct": 61.4,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 55.9,
+    "warnings": 88
+   },
+   "0.7": {
+    "right_pct": 90.7,
+    "caught_pct": 61.4,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 53.5,
+    "warnings": 86
+   },
+   "0.75": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 48.8,
+    "warnings": 82
+   },
+   "0.8": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 48.8,
+    "warnings": 82
+   },
+   "0.85": {
+    "right_pct": 96.3,
+    "caught_pct": 61.4,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 48.8,
+    "warnings": 81
+   },
+   "0.9": {
+    "right_pct": 95.9,
+    "caught_pct": 55.9,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 39.4,
+    "warnings": 74
+   },
+   "0.95": {
+    "right_pct": 96.7,
+    "caught_pct": 46.5,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 39.4,
+    "warnings": 61
+   }
+  },
+  "boosted trees": {
+   "0.4": {
+    "right_pct": 72.0,
+    "caught_pct": 74.8,
+    "before_due_pct": 48.0,
+    "within_5_min_pct": 56.7,
+    "warnings": 132
+   },
+   "0.45": {
+    "right_pct": 77.5,
+    "caught_pct": 73.2,
+    "before_due_pct": 47.2,
+    "within_5_min_pct": 53.5,
+    "warnings": 120
+   },
+   "0.5": {
+    "right_pct": 85.7,
+    "caught_pct": 70.9,
+    "before_due_pct": 43.3,
+    "within_5_min_pct": 52.0,
+    "warnings": 105
+   },
+   "0.55": {
+    "right_pct": 88.4,
+    "caught_pct": 66.1,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 52.0,
+    "warnings": 95
+   },
+   "0.6": {
+    "right_pct": 93.0,
+    "caught_pct": 63.0,
+    "before_due_pct": 37.8,
+    "within_5_min_pct": 48.8,
+    "warnings": 86
+   },
+   "0.65": {
+    "right_pct": 94.0,
+    "caught_pct": 61.4,
+    "before_due_pct": 34.6,
+    "within_5_min_pct": 44.9,
+    "warnings": 83
+   },
+   "0.7": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 33.9,
+    "within_5_min_pct": 37.8,
+    "warnings": 82
+   },
+   "0.75": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 33.1,
+    "within_5_min_pct": 34.6,
+    "warnings": 82
+   },
+   "0.8": {
+    "right_pct": 95.1,
+    "caught_pct": 61.4,
+    "before_due_pct": 28.3,
+    "within_5_min_pct": 34.6,
+    "warnings": 82
+   },
+   "0.85": {
+    "right_pct": 96.0,
+    "caught_pct": 56.7,
+    "before_due_pct": 15.0,
+    "within_5_min_pct": 33.1,
+    "warnings": 75
+   },
+   "0.9": {
+    "right_pct": 98.6,
+    "caught_pct": 54.3,
+    "before_due_pct": 0.8,
+    "within_5_min_pct": 17.3,
+    "warnings": 70
+   },
+   "0.95": {
+    "right_pct": 97.8,
+    "caught_pct": 35.4,
+    "before_due_pct": 0.0,
+    "within_5_min_pct": 0.0,
+    "warnings": 46
+   }
+  }
+ },
+ "held_out_days": {
+  "overdue_rule": {
+   "trips": 22442,
+   "no_shows": 127,
+   "warnings": 117,
+   "right": {
+    "right": 93,
+    "of": 117,
+    "pct": 79.5,
+    "ci": [
+     71.3,
+     85.8
+    ],
+    "ci_by_run": [
+     68.4,
+     87.9
+    ]
+   },
+   "caught": {
+    "right": 93,
+    "of": 127,
+    "pct": 73.2,
+    "ci": [
+     64.9,
+     80.2
+    ],
+    "ci_by_run": [
+     59.8,
+     83.3
+    ]
+   },
+   "caught_before_due": {
+    "right": 0,
+    "of": 127,
+    "pct": 0.0,
+    "ci": [
+     0.0,
+     2.9
+    ]
+   },
+   "caught_within_5_min": {
+    "right": 0,
+    "of": 127,
+    "pct": 0.0,
+    "ci": [
+     0.0,
+     2.9
+    ]
+   },
+   "wrong_then_came_after_min": [
+    1,
+    1,
+    2,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    6,
+    7,
+    7,
+    8,
+    9,
+    13,
+    20,
+    24
+   ],
+   "runs_with_a_missing_bus": 60
+  },
+  "model": {
+   "trips": 22442,
+   "no_shows": 127,
+   "warnings": 102,
+   "right": {
+    "right": 88,
+    "of": 102,
+    "pct": 86.3,
+    "ci": [
+     78.3,
+     91.6
+    ],
+    "ci_by_run": [
+     76.5,
+     93.3
+    ]
+   },
+   "caught": {
+    "right": 88,
+    "of": 127,
+    "pct": 69.3,
+    "ci": [
+     60.8,
+     76.6
+    ],
+    "ci_by_run": [
+     55.6,
+     78.7
+    ]
+   },
+   "caught_before_due": {
+    "right": 54,
+    "of": 127,
+    "pct": 42.5,
+    "ci": [
+     34.3,
+     51.2
+    ]
+   },
+   "caught_within_5_min": {
+    "right": 75,
+    "of": 127,
+    "pct": 59.1,
+    "ci": [
+     50.4,
+     67.2
+    ]
+   },
+   "wrong_then_came_after_min": [
+    1,
+    1,
+    2,
+    3,
+    4,
+    4,
+    5,
+    6,
+    9,
+    9,
+    11,
+    15,
+    20,
+    27
+   ],
+   "runs_with_a_missing_bus": 60
+  },
+  "said_and_happened": [
+   {
+    "said_pct": 0,
+    "happened_pct": 0,
+    "looks": 79971
+   },
+   {
+    "said_pct": 10,
+    "happened_pct": 12,
+    "looks": 815
+   },
+   {
+    "said_pct": 33,
+    "happened_pct": 41,
+    "looks": 380
+   },
+   {
+    "said_pct": 67,
+    "happened_pct": 90,
+    "looks": 107
+   },
+   {
+    "said_pct": 93,
+    "happened_pct": 98,
+    "looks": 574
+   }
+  ]
+ },
+ "numpy_vs_xgboost_max_gap": 2.346515480255995e-07,
+ "why_no_gps_is_not_proof": {
+  "trips_without_gps": 378,
+  "on_lines_that_often_run_without_gps": 245,
+  "with_a_bus_assigned_that_stayed_silent": 8,
+  "no_sign_of_a_bus": 125,
+  "lines_not_judged": [
+   "547",
+   "First Hill Streetcar",
+   "South Lake Union Streetcar"
+  ]
+ },
+ "first_check": {
+  "days": [
+   "20261228",
+   "20261229"
+  ],
+  "chosen_on": [
+   "20261201",
+   "20261202",
+   "20261214",
+   "20261226",
+   "20261227"
+  ],
+  "times_looked_at": 4,
+  "right_and_caught_pct_by_version": [
+   {
+    "version": "boosted trees",
+    "right": 83.3,
+    "of": 30,
+    "caught": 55.6,
+    "before_due": 24.4
+   },
+   {
+    "version": "table",
+    "right": 90.9,
+    "of": 22,
+    "caught": 44.4,
+    "before_due": 20.0
+   },
+   {
+    "version": "table, missed trips counted by looks",
+    "right": 78.8,
+    "of": 33,
+    "caught": 57.8,
+    "before_due": 31.1
+   },
+   {
+    "version": "and Metro's own expected lateness",
+    "right": 75.8,
+    "of": 33,
+    "caught": 55.6,
+    "before_due": 31.1
+   }
+  ],
+  "overdue_rule": {
+   "trips": 9591,
+   "no_shows": 45,
+   "warnings": 46,
+   "right": {
+    "right": 34,
+    "of": 46,
+    "pct": 73.9,
+    "ci": [
+     59.7,
+     84.4
+    ],
+    "ci_by_run": [
+     50.0,
+     87.5
+    ]
+   },
+   "caught": {
+    "right": 34,
+    "of": 45,
+    "pct": 75.6,
+    "ci": [
+     61.3,
+     85.8
+    ],
+    "ci_by_run": [
+     52.8,
+     88.5
+    ]
+   },
+   "caught_before_due": {
+    "right": 0,
+    "of": 45,
+    "pct": 0.0,
+    "ci": [
+     0.0,
+     7.9
+    ]
+   },
+   "caught_within_5_min": {
+    "right": 0,
+    "of": 45,
+    "pct": 0.0,
+    "ci": [
+     0.0,
+     7.9
+    ]
+   },
+   "wrong_then_came_after_min": [
+    1,
+    1,
+    3,
+    3,
+    3,
+    3,
+    4,
+    4,
+    5,
+    6,
+    7,
+    8
+   ],
+   "runs_with_a_missing_bus": 24
+  },
+  "model": {
+   "trips": 9591,
+   "no_shows": 45,
+   "warnings": 33,
+   "right": {
+    "right": 25,
+    "of": 33,
+    "pct": 75.8,
+    "ci": [
+     59.0,
+     87.2
+    ],
+    "ci_by_run": [
+     44.4,
+     90.2
+    ]
+   },
+   "caught": {
+    "right": 25,
+    "of": 45,
+    "pct": 55.6,
+    "ci": [
+     41.2,
+     69.1
+    ],
+    "ci_by_run": [
+     24.1,
+     73.8
+    ]
+   },
+   "caught_before_due": {
+    "right": 14,
+    "of": 45,
+    "pct": 31.1,
+    "ci": [
+     19.5,
+     45.7
+    ]
+   },
+   "caught_within_5_min": {
+    "right": 25,
+    "of": 45,
+    "pct": 55.6,
+    "ci": [
+     41.2,
+     69.1
+    ]
+   },
+   "wrong_then_came_after_min": [
+    1,
+    2,
+    3,
+    3,
+    4,
+    6,
+    11,
+    11
+   ],
+   "runs_with_a_missing_bus": 24
+  }
+ }
+}

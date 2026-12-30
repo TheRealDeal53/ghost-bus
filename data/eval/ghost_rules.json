@@ -1,160 +1,210 @@
 {
- "chosen_on": {
+ "lines_that_report": {
   "days": [
-   "20261201",
-   "20261202"
+   "20261228",
+   "20261229"
   ],
-  "trips_followed": 3990,
-  "trips_with_no_gps_at_all": 87,
+  "trips_followed": 10888,
+  "trips_with_no_gps_at_all": 40,
   "first": {
-   "flagged": 1441,
-   "false_warnings": 1363,
-   "precision": {
-    "right": 78,
-    "of": 1441,
-    "pct": 5.4,
+   "flagged": 5311,
+   "false_warnings": 5273,
+   "right": {
+    "right": 38,
+    "of": 5311,
+    "pct": 0.7,
     "ci": [
-     4.4,
-     6.7
+     0.5,
+     1.0
     ]
    },
    "caught": {
-    "right": 78,
-    "of": 87,
-    "pct": 89.7,
+    "right": 38,
+    "of": 40,
+    "pct": 95.0,
     "ci": [
-     81.5,
-     94.5
+     83.5,
+     98.6
     ]
-   }
+   },
+   "caught_before_due": {
+    "right": 0,
+    "of": 40,
+    "pct": 0.0,
+    "ci": [
+     -0.0,
+     8.8
+    ]
+   },
+   "median_min_after_start": 10.5
   },
-  "current": {
-   "flagged": 27,
-   "false_warnings": 6,
-   "precision": {
-    "right": 21,
-    "of": 27,
-    "pct": 77.8,
+  "overdue": {
+   "flagged": 45,
+   "false_warnings": 14,
+   "right": {
+    "right": 31,
+    "of": 45,
+    "pct": 68.9,
     "ci": [
-     59.2,
-     89.4
+     54.3,
+     80.5
     ]
    },
    "caught": {
-    "right": 21,
-    "of": 87,
-    "pct": 24.1,
+    "right": 31,
+    "of": 40,
+    "pct": 77.5,
     "ci": [
-     16.4,
-     34.1
-    ]
-   }
-  }
- },
- "held_out": {
-  "days": [
-   "20261214",
-   "20261226"
-  ],
-  "trips_followed": 6252,
-  "trips_with_no_gps_at_all": 129,
-  "first": {
-   "flagged": 2745,
-   "false_warnings": 2640,
-   "precision": {
-    "right": 105,
-    "of": 2745,
-    "pct": 3.8,
-    "ci": [
-     3.2,
-     4.6
+     62.5,
+     87.7
     ]
    },
-   "caught": {
-    "right": 105,
-    "of": 129,
-    "pct": 81.4,
+   "caught_before_due": {
+    "right": 0,
+    "of": 40,
+    "pct": 0.0,
     "ci": [
-     73.8,
-     87.2
+     -0.0,
+     8.8
     ]
-   }
+   },
+   "median_min_after_start": 15.6
   },
-  "current": {
-   "flagged": 26,
-   "false_warnings": 6,
-   "precision": {
-    "right": 20,
-    "of": 26,
-    "pct": 76.9,
-    "ci": [
-     57.9,
-     89.0
-    ]
-   },
-   "caught": {
-    "right": 20,
-    "of": 129,
-    "pct": 15.5,
-    "ci": [
-     10.3,
-     22.7
-    ]
-   }
-  }
- },
- "all": {
-  "days": [
-   "20261201",
-   "20261202",
-   "20261214",
-   "20261226"
-  ],
-  "trips_followed": 10242,
-  "trips_with_no_gps_at_all": 216,
-  "first": {
-   "flagged": 4186,
-   "false_warnings": 4003,
-   "precision": {
-    "right": 183,
-    "of": 4186,
-    "pct": 4.4,
-    "ci": [
-     3.8,
-     5.0
-    ]
-   },
-   "caught": {
-    "right": 183,
-    "of": 216,
-    "pct": 84.7,
-    "ci": [
-     79.3,
-     88.9
-    ]
-   }
-  },
-  "current": {
-   "flagged": 53,
-   "false_warnings": 12,
-   "precision": {
-    "right": 41,
-    "of": 53,
+  "model": {
+   "flagged": 31,
+   "false_warnings": 7,
+   "right": {
+    "right": 24,
+    "of": 31,
     "pct": 77.4,
     "ci": [
-     64.5,
-     86.5
+     60.2,
+     88.6
     ]
    },
    "caught": {
-    "right": 41,
-    "of": 216,
-    "pct": 19.0,
+    "right": 24,
+    "of": 40,
+    "pct": 60.0,
     "ci": [
-     14.3,
-     24.7
+     44.6,
+     73.7
     ]
-   }
+   },
+   "caught_before_due": {
+    "right": 13,
+    "of": 40,
+    "pct": 32.5,
+    "ci": [
+     20.1,
+     48.0
+    ]
+   },
+   "median_min_after_start": -15.2
+  }
+ },
+ "every_line": {
+  "days": [
+   "20261228",
+   "20261229"
+  ],
+  "trips_followed": 11190,
+  "trips_with_no_gps_at_all": 168,
+  "first": {
+   "flagged": 5510,
+   "false_warnings": 5366,
+   "right": {
+    "right": 144,
+    "of": 5510,
+    "pct": 2.6,
+    "ci": [
+     2.2,
+     3.1
+    ]
+   },
+   "caught": {
+    "right": 144,
+    "of": 168,
+    "pct": 85.7,
+    "ci": [
+     79.6,
+     90.2
+    ]
+   },
+   "caught_before_due": {
+    "right": 0,
+    "of": 168,
+    "pct": 0.0,
+    "ci": [
+     0.0,
+     2.2
+    ]
+   },
+   "median_min_after_start": 10.5
+  },
+  "overdue": {
+   "flagged": 46,
+   "false_warnings": 15,
+   "right": {
+    "right": 31,
+    "of": 46,
+    "pct": 67.4,
+    "ci": [
+     53.0,
+     79.1
+    ]
+   },
+   "caught": {
+    "right": 31,
+    "of": 168,
+    "pct": 18.5,
+    "ci": [
+     13.3,
+     25.0
+    ]
+   },
+   "caught_before_due": {
+    "right": 0,
+    "of": 168,
+    "pct": 0.0,
+    "ci": [
+     0.0,
+     2.2
+    ]
+   },
+   "median_min_after_start": 15.6
+  },
+  "model": {
+   "flagged": 31,
+   "false_warnings": 7,
+   "right": {
+    "right": 24,
+    "of": 31,
+    "pct": 77.4,
+    "ci": [
+     60.2,
+     88.6
+    ]
+   },
+   "caught": {
+    "right": 24,
+    "of": 168,
+    "pct": 14.3,
+    "ci": [
+     9.8,
+     20.4
+    ]
+   },
+   "caught_before_due": {
+    "right": 13,
+    "of": 168,
+    "pct": 7.7,
+    "ci": [
+     4.6,
+     12.8
+    ]
+   },
+   "median_min_after_start": -15.2
   }
  }
 }

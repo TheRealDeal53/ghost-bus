@@ -46,7 +46,8 @@ def test_judge_edges():
 def test_every_message_reads_as_a_sentence():
     d = {"route": "44", "stop": "UW Station", "sched": 100 * 60, "eta": 108 * 60, "early": 106 * 60, "official": 110 * 60, "next": {"eta": 109 * 60}}
     clock = lambda t: f"8:{int(t / 60) - 68:02d} AM"
-    assert cw.message("missing", d, clock) == ("44 · UW Station", "Your 8:32 AM bus hasn't reported a GPS position. It may not come. The next confirmed bus arrives about 8:41 AM.")
+    assert cw.message("missing", d, clock) == ("44 · UW Station", "Your 8:32 AM bus is probably not coming. No bus has shown up on GPS. The next confirmed bus arrives about 8:41 AM.")
+    assert "did not show up for its previous trip" in cw.message("missing", {**d, "missed": 1}, clock)[1] and "missed its last 3 trips" in cw.message("missing", {**d, "missed": 3}, clock)[1]
     assert "running 8 min late. Expect it about 8:40 AM" in cw.message("late", d, clock)[1]
     assert "Be at the stop by 8:27 AM" in cw.message("early", {**d, "eta": 97 * 60, "early": 95 * 60}, clock)[1]
     assert "10 min late" in cw.message("not_left", d, clock)[1] and "No later bus" in cw.message("canceled", {**d, "next": None}, clock)[1]
@@ -147,6 +148,8 @@ def check(w, t, i, sched):
 def test_check_follows_the_bus(w):
     ghost, late, early = (today(w, -1500, -1000) for _ in range(3))
     w.add(*ghost, bus=False, assigned=False)
+    from world import nobody_came
+    nobody_came(w, ghost[0])
     w.add(*late, late=600)
     w.add(*early, late=-300)
     at = lambda s: int(w.api.np.searchsorted(s, NOW + 500))
@@ -191,7 +194,7 @@ def test_quiet_when_fine_and_stops_after_the_bus(watch):
 
 def test_each_problem_is_told_once(watch):
     sent, counts, *_ = run(watch, lambda t: "waiting" if t < -700 else "missing" if t < -300 else "late")
-    assert [("GPS position" in x, "min late" in x) for _, x in sent] == [(True, False), (False, True)] and counts == ["missing", "late"]
+    assert [("probably not coming" in x, "min late" in x) for _, x in sent] == [(True, False), (False, True)] and counts == ["missing", "late"]
 
 
 def test_not_before_the_bus_is_near(watch):

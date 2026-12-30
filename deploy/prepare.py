@@ -4,6 +4,7 @@
 
 * data/schedpack.npz   the schedule (same file the model was trained with)
 * data/nowcast.npz     the exported arrival model
+* data/noshow.npz      how often no bus came, by situation (noshow.py)
 * data/ghostdb.tar     GhostDB snapshot of the archive (queried live by the C++ engine)
 * api/_*.py            shared code copied verbatim from python/ghostbus
 * public/stops.json    stop names and positions, for on-device "near me" and search
@@ -27,9 +28,9 @@ MODELS, EVAL = ROOT / "data" / "models", ROOT / "data" / "eval"
 for d in ("data", "api", "public"):
     (OUT / d).mkdir(parents=True, exist_ok=True)
 
-for f in ("schedpack.npz", "nowcast.npz"):
+for f in ("schedpack.npz", "nowcast.npz", "noshow.npz"):
     shutil.copy(MODELS / f, OUT / "data" / f)
-for f in ("nowcast.py", "schedpack.py", "trees.py", "commute.py", "obs.py"):
+for f in ("nowcast.py", "looks.py", "noshow.py", "schedpack.py", "trees.py", "commute.py", "obs.py"):
     shutil.copy(ROOT / "python" / "ghostbus" / f, OUT / "api" / f"_{f}")
 z = np.load(MODELS / "schedpack.npz")
 meta = json.loads(z["meta"].tobytes().decode())
@@ -60,6 +61,7 @@ bench = json.load(open(ROOT / "bench" / "results.json"))
 geo = json.load(open(EVAL / "geomatch.json"))
 now = json.load(open(EVAL / "nowcast_metrics.json"))
 riders = json.load(open(ROOT / "bench" / "before_after.json"))["riders"]
+noshow = json.load(open(EVAL / "noshow_metrics.json"))
 alerts, byroute = json.load(open(EVAL / "alerts_metrics.json")), json.load(open(EVAL / "route_metrics.json"))
 results = {
     "benchmark": {"rows": bench["rows"], "geomean_p95_speedup": bench["geomean_p95_speedup"],
@@ -75,7 +77,10 @@ results = {
                  "by_horizon": [{k: h[k] for k in ("from", "to", "official_mae_min", "ours_mae_min")} for h in now["test"]["by_horizon"]],
                  "prospective": {d: r["agency_truth"]["10min"] for d, r in now.get("prospective", {}).items()}},
     "ghost_study": {"ghosts": 75, "routes": 17, "observable_trips": 3867, "rate_pct": 1.9},
-    "ghost_check": {k: alerts["ghosts"][k] for k in ("trips_followed", "flagged", "no_bus_ever_reported", "no_bus_within_10_min", "trips_with_no_gps_at_all", "of_those_flagged", "by_day")},
+    "ghost_check": {"days": len(noshow["model"]["trained_on"]), "trips": noshow["held_out_days"]["model"]["trips"], "missing": noshow["held_out_days"]["model"]["no_shows"],
+                    **{k: noshow["held_out_days"]["model"][v] for k, v in (("right", "right"), ("caught", "caught"), ("before_due", "caught_before_due"), ("within_5_min", "caught_within_5_min"))},
+                    "old_rule": {k: noshow["held_out_days"]["overdue_rule"][v] for k, v in (("right", "right"), ("caught", "caught"), ("before_due", "caught_before_due"))},
+                    "prospective": noshow.get("prospective", {})},
     "alerts": {k: alerts["alerts"][k] for k in ("commutes", "outcome_known", "sent", "right", "by_kind", "caught", "quiet_when_fine")},
     "routes": {k: byroute[k] for k in ("test_day", "min_trips", "routes_listed", "routes_with_too_few_trips", "better", "worse", "routes")},
     "chaos": {k: json.load(open(ROOT / "chaos" / "results" / f"{k}_crash.json")) for k in ("engine", "ingest")},

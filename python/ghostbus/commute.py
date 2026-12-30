@@ -4,7 +4,7 @@
 replay that measures them (alerts_eval.py) all run the same rule:
 
   canceled   the agency canceled the trip
-  missing    a likely ghost: overdue, still shown to riders, and nothing says a bus exists
+  missing    a likely ghost: still shown to riders, but on past days a trip in this situation mostly had no bus (noshow.py)
   not_left   its bus is still on an earlier trip or the agency expects a late start, LATE_S or more at this stop
   late       a GPS-tracked bus is predicted LATE_S or more behind the timetable at this stop
   early      a GPS-tracked bus is predicted EARLY_S or more ahead of it
@@ -56,7 +56,9 @@ def message(state: str, d: dict, clock) -> tuple[str, str]:
     if state == "canceled":
         return title, f"Your {at} bus is canceled. {then}"
     if state == "missing":
-        return title, f"Your {at} bus hasn't reported a GPS position. It may not come. {then}"
+        m = d.get("missed") or 0
+        why = f"The bus that runs it also missed its last {m} trips." if m > 1 else "The bus that runs it did not show up for its previous trip." if m else "No bus has shown up on GPS."
+        return title, f"Your {at} bus is probably not coming. {why} {then}"
     if state == "not_left":
         return title, f"Your {at} bus has not started its trip yet. The agency expects it about {clock(d['official'])}, {round((d['official'] - d['sched']) / 60)} min late. {then}"
     m = round(abs(d["eta"] - d["sched"]) / 60)
