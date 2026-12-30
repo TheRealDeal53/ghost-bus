@@ -59,10 +59,12 @@ $("examples").innerHTML = EXAMPLES.map((e, i) => `<button class="btn" type="butt
 $("examples").onclick = (e) => { const b = e.target.closest("button"); if (b) { $("sql").value = EXAMPLES[b.dataset.i][1]; runQuery(); } };
 $("run").onclick = runQuery; $("sql").onkeydown = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") runQuery(); };
 
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("mcp").textContent); $("copy").textContent = "Copied"; } catch { getSelection().selectAllChildren($("mcp")); $("copy").textContent = "Selected"; } setTimeout(() => { $("copy").textContent = "Copy"; }, 2000); };
 getJSON("/results.json").then((r) => {
   proof(r); routes(r); const b = r.benchmark, l = r.riders;
   $("loadsub").textContent = `We tested it with ${fmt(l.riders)} pretend riders at once, all on one copy of the server, running on a laptop. 95% of requests were answered within ${Math.ceil(l.p95_ms)} ms.`;
   $("dbsub").textContent = `GhostDB answers ${b.queries.length} transit queries ${Math.round(b.geomean_p95_speedup)}× faster than indexed PostgreSQL at the 95th percentile (${Math.round(b.geomean_p95_without_block_sums)}× without the one query it answers from stored totals) and ${b.geomean_p95_vs_duckdb.toFixed(1)}× faster than DuckDB, with identical answers. ${b.rows / 1e6} million positions take ${b.ghostdb_gb} GB instead of ${b.postgres_gb} GB.`;
+  const h = r.assistant; if (h) $("helped").textContent = `We put ${fmt(h.after.n)} questions with known answers to a small free model. With these tools it got ${Math.round(h.after.pct)}% right and made up ${h.after.made_up || "no"} times or numbers; with our first version, ${Math.round(h.before.pct)}%.`;
 }).catch((e) => { $("proof").innerHTML = `<p class="err">${esc(e.message)}</p>`; });
 getJSON("/api/archive").then((a) => { NAMES = a.routes; $("arch").textContent = `${fmt(a.rows)} real bus positions`; }).catch(() => {});
 fetch(LIVE_ROUTES).then((r) => (r.ok ? r.json() : null)).then((l) => { if (l) { LIVE = l; if (R) report(); } }).catch(() => {});

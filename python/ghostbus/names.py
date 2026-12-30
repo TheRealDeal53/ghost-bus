@@ -41,7 +41,7 @@ PLACES = [
     ("Sea-Tac Airport", "airport|seatac|sea tac|seatac airport", 47.4446, -122.2968, 750),
     ("Amazon Spheres", "amazon|the spheres|amazon hq|denny triangle", 47.6157, -122.3394, 330),
     ("Harborview Medical Center", "harborview|harborview medical center", 47.6040, -122.3235, 330)]
-COMPASS = {k: v for word, v in (("north", (0, 1)), ("south", (0, -1)), ("east", (1, 0)), ("west", (-1, 0))) for k in (word[0], word[0] + "b", word + "bound")}
+COMPASS = {k: v for word, v in (("north", (0, 1)), ("south", (0, -1)), ("east", (1, 0)), ("west", (-1, 0))) for k in (word[0], word[0] + "b", word + "bound")} | {"ne": (1, 1), "nw": (-1, 1), "se": (1, -1), "sw": (-1, -1)}
 NEAR_M = 400        # the other direction often stops a block away, under another name
 ONE_PLACE_M = 250   # stops of one name this close together are one place: two sides of a street, bays of a station
 

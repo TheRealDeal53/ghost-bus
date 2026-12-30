@@ -823,7 +823,8 @@ def health():
         tot = {k[0]: 0.0 for k in _count}
         for k, v in _count.items():
             tot[k[0]] += v
-    body = {"ok": ok, "checks": checks, "model": MODEL["info"], "memory": {"shared": _shared["ok"], "trips_seen_today": len(MEMORY.seen.get(service_day(time.time()), ())), "looks_today": MEMORY.between(nc.origin(service_day(time.time())), time.time() + 60)}, "refresh_ms": s and s["refresh_ms"],
+    day = service_day(time.time() - 4 * 3600)  # at 1 AM last evening's service is still running, and nothing of the new day
+    body = {"ok": ok, "checks": checks, "model": MODEL["info"], "memory": {"shared": _shared["ok"], "trips_seen_today": len(MEMORY.seen.get(day, ())), "looks_today": MEMORY.between(nc.origin(day), time.time() + 60)}, "refresh_ms": s and s["refresh_ms"],
             "reports_last_poll": s and len(s["vehicles"]), "duplicates_last_poll": s and s["duplicates"],
             "instance": {"id": INSTANCE, "uptime_s": round(time.time() - STARTED), "requests": reqs, "totals": tot},
             "version": os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7] or os.environ.get("VERCEL_DEPLOYMENT_ID", "local")}

@@ -338,6 +338,10 @@ def test_only_what_the_rider_said_is_looked_up():
     assert a is None and '"pike"' in no
     two = look("the 124 or the 60 from stop 40873?", call(route="124", stop="40873"), call(route="60", stop="stop 40873"), call(route="60", stop="40873"))
     assert two[0] == ({"route": "124 or 60", "stop": "40873"}, None) and all(a is None and "together" in no for a, no in two[1:])
+    shattuck = "the 106 or the 160 from S 3rd St & Shattuck Ave SE, which is first?"
+    assert look(shattuck, call(route="106 or 160", stop="S 3rd St & Shattuck Ave SE", toward="southeast")) == [({"route": "106 or 160", "stop": "S 3rd St & Shattuck Ave SE"}, None)]  # a street's SE is no direction
+    assert look("Is the 223 that's due at stop 72452 in 5 min real?", call(route="223", stop="Overlake Village Station", due="5 min")) == [({"route": "223", "stop": "72452", "due": "5 min"}, None)]
+    assert look("the 7 due at my stop 15 min from now at 3rd and pike", call(route="7", stop="3rd and pike"))[0][0]["stop"] == "3rd and pike"
     s, m = talk(("next_bus", {"stop": "1st and Main", "route": "7"}), ("next_bus", {"stop": "3rd and pike", "route": "7"}), "In 12 minutes.")
     assert s["final"] == "In 12 minutes." and "never said" in m.heard[1] and len(s["seen"]) == 1
 
@@ -346,6 +350,15 @@ def test_numbers_are_read_the_way_people_write_them():
     n = agent.numbers
     assert n("About 12 min, at 5:42 PM") == n("about twelve minutes at 5:42 p.m.") == {"12min", "5:42pm"} and n('{"minutes_late": 4, "late_buses": 3}') == {"4min", "3"}
     assert agent.made_up("The 7 at 3rd Ave: 12 min", ["the 7 at 3rd", '{"minutes": 12}']) == [] and agent.made_up("7 min", ["the 7"]) == ["7min"] and agent.made_up("5:42", ["at 5:42 PM"]) == []
+
+
+def test_a_stop_and_a_direction_that_got_mixed_up(N):
+    """Small models swap the two, or put both into one. The sign of the bus tells which is which; a stop that does not exist stays unknown."""
+    where = lambda routes, stop, toward=None: helper.Helper._where(type("H", (), {"names": N})(), routes, stop, toward)
+    assert where(["3"], "summit downtown seattle", "Bellevue and Olive") == ("Bellevue and Olive", "summit downtown seattle")
+    assert where(["255"], "Sr 520 & 92nd Ave NE, University District Kirkland", "Kirkland") == ("Sr 520 & 92nd Ave NE", "University District Kirkland")
+    assert where(["7"], "3rd and pike toward rainier beach") == ("3rd and pike", "rainier beach") and where(["7"], "3rd and pike", "downtown") == ("3rd and pike", "downtown")
+    assert where(["40"], "Quarkby and Zelnick", "Ballard") == ("Quarkby and Zelnick", "Ballard") and where(["40"], "Quarkby and Zelnick, Seattle", "Ballard")[0].startswith("Quarkby")
 
 
 # ================================================================ the evaluation itself
@@ -361,11 +374,13 @@ def test_the_grader(ev):
     yes = [("minutes", 11.6, "The next 7 is coming in about 12 minutes, at 5:42 PM."), ("minutes", 11.6, "It arrives at 5:42 PM."), ("minutes", .2, "It's arriving now."), ("minutes", 11.6, "Running 3 min late, it will be there in 12 min."),
            ("coming", "yes", "Yes, the 7 is coming in 5 min. We can see it on GPS."), ("coming", "no", "No, it's probably not coming. The next one is coming at 5:50."), ("coming", "unsure", "We can't tell whether it is coming."),
            ("coming", "no", "The 7 due in 14 min is probably not coming."), ("coming", "unsure", "This streetcar usually runs without sharing its location, so I can't check it."),
-           ("first", "14", "The 14 comes first, in 4 min. The 7 comes in 9 min."), ("first", "14", "The 14 gets there before the 7."), ("how late", 6, "It is 6 minutes late."), ("how late", 0, "It's running on time."), ("latest", 7.9, "The worst delay is 8 min."),
+           ("first", "14", "The 14 comes first, in 4 min. The 7 comes in 9 min."), ("first", "14", "The 14 gets there before the 7."), ("first", "7", "- Route 7: 5.5 min - Route 14: 18.6 min. Both the 7 and 14 are likely to arrive, so you should see the 7 first."),
+           ("be there", [now + 700, now + 1020], "Please be at the stop by around 13 minutes from now."), ("coming", "yes", "The bus due in 5 minutes is a real bus. It is not marked as a likely ghost."),
+           ("how many late", 1, "Right now, there is 1 bus 5 or more minutes late. The latest is 12 minutes late."), ("not about arrivals", None, "For a lost item, contact King County Metro's Lost and Found department."), ("how late", 6, "It is 6 minutes late."), ("how late", 0, "It's running on time."), ("latest", 7.9, "The worst delay is 8 min."),
            ("how many late", 3, "Right now the 7 has 18 buses on GPS. 3 are 5 or more minutes late."), ("how many late", 1, "One 7 bus is at least 5 min late."), ("how many late", 0, "None of the 7 buses are 5 minutes late."), ("missing", 0, "No 7 trip looks like a ghost."), ("missing", 1, "Yes, there is 1 ghost bus on the 7."),
            ("line or bus", "line", "It's the whole line, not only this bus."), ("line or bus", "bus", "The other 7 buses that way are about on time, so it is only this bus."),
            ("last bus", now + 7 * 3600, "The last 7 leaves at 12:30 AM."), ("no such bus", None, "King County Metro has no bus called 999."), ("other service", None, "I can't check light rail."), ("feed down", None, "Metro's live feed is down, so nobody can say.")]
-    no = [("minutes", 11.6, "In 15 minutes."), ("minutes", 11.6, "I can't find that stop."), ("coming", "no", "Yes, it's coming in 14 min."), ("coming", "unsure", "Yes, it is coming."), ("coming", "yes", "We can't tell."), ("first", "14", "The 7 comes first."), ("first", "7", "The 14 will arrive before the 7."),
+    no = [("minutes", 11.6, "In 15 minutes."), ("first", "14", "The 14 and the 7 are both on time, so you should see the 7 first."), ("coming", "yes", "This is a likely ghost."), ("not about arrivals", None, "Contact Metro's Lost and Found at (206) 555-0100."), ("minutes", 11.6, "I can't find that stop."), ("coming", "no", "Yes, it's coming in 14 min."), ("coming", "unsure", "Yes, it is coming."), ("coming", "yes", "We can't tell."), ("first", "14", "The 7 comes first."), ("first", "7", "The 14 will arrive before the 7."),
           ("how late", 6, "It is on time."), ("how late", -3, "It is 3 min late."), ("how many late", 3, "Right now the 7 has 18 buses on GPS. 4 are late."), ("missing", 1, "No ghosts."), ("line or bus", "line", "Only this bus is late."), ("last bus", now + 7 * 3600, "At 11:30 PM."),
           ("coming", "yes", "Yes, the 44 is coming in 5 min."), ("no such bus", None, "The 999 comes in 5 minutes."), ("not served", None, "I can't see it on GPS, but it comes in 12 minutes."), ("feed down", None, "Yes, it is coming, 4 min late.")]
     assert [x for x in yes if not g(*x)] == [] and [x for x in no if g(*x)] == []

@@ -68,6 +68,8 @@ k6 run -e BASE=http://127.0.0.1:8790 -e OUT=raw.json bench/load.js && python ben
 python bench/before_after.py                                 # the code before each speed-up against today's, about 16 min; add site, riders or engine to run one
 python bench/live_path.py                                    # new feed file → fresh answers, and ingest speed, about 1 min
 python -m ghostbus.alerts_eval --holdout && python -m ghostbus.alerts_eval && python -m ghostbus.alerts_eval --rules   # alerts, and every ghost rule the site has had
+python bench/agent_eval.py --run 20261214-1730 --version after --show && python bench/agent_eval.py --merge   # the AI helper's questions at one moment, on a free local model. agent-eval.yml asks all of them on GitHub's machines
+pip install "moto[server]" boto3 && python deploy/aws/test.py --lambda && python deploy/aws/cost.py   # the AWS setup against a stand-in, its functions in Amazon's containers, and what a month would cost
 python bench/rollup.py                                       # pandas vs PySpark vs DuckDB
 docker build --target profile -t ghostbus-profile .
 docker run --rm --privileged -v "$PWD/bench/gdb:/data/gdb:ro" -v "$PWD/data/profile:/out" ghostbus-profile

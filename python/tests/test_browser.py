@@ -87,6 +87,19 @@ def test_ask_about_a_bus_and_get_an_answer(site):
     pw.expect(p.locator("#view")).to_contain_text("Yes, but 7 min late")
 
 
+def test_a_whole_question_is_a_search_too(site):
+    """Typed or dictated: Enter takes the bus and the stop out of it. And what Metro doesn't run is not silently something else."""
+    open_, _ = site
+    p = open_()
+    p.locator("#q").fill("When is the next 7 at third and pike?")
+    pw.expect(p.locator("#results .opt").first).to_contain_text("3rd Ave & Pike St")
+    p.locator("#q").press("Enter")
+    p.wait_for_url(re.compile(r"route=7.*stop=575|stop=575.*route=7"))
+    p = open_()
+    p.locator("#q").fill("1 line")
+    pw.expect(p.locator("#note")).to_contain_text("light rail")
+
+
 def test_a_ghost_is_never_the_answer(site):
     """The first bus on the board has no GPS and is long overdue: say so, and answer with the next real one."""
     open_, w = site

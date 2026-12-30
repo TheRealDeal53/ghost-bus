@@ -7,7 +7,7 @@ stop it does not serve, light rail, next week's delays, a feed that is down. The
 
   python bench/agent_eval.py --list 20261214-1730                      # the questions and their answers, asks nobody
   python bench/agent_eval.py --run 20261214-1730 --version after       # asks a model in Ollama; one file per run in bench/agent_runs
-  python bench/agent_eval.py --merge                                   # all runs -> bench/agent_eval.json
+  python bench/agent_eval.py --merge                                   # all runs -> bench/agent_eval.json, and every reply -> agent_replies.jsonl
   python bench/agent_eval.py --record "2026-12-14 17:30"               # a new world, from the recordings in data/raw
 
 `--version before` is the first helper (commit 1ed5790: its prompt, its eight tools, raw JSON results) on the same data, questions and model.
@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "python"), str(ROOT / "deploy/vercel/api")]
 WORLDS, RUNS, OUT, TZ = Path(os.environ.get("AGENT_WORLDS", ROOT / "bench/agent_worlds")), ROOT / "bench/agent_runs", ROOT / "bench/agent_eval.json", ZoneInfo("America/Los_Angeles")
+REPLIES = ROOT / "bench/agent_replies.jsonl"  # every question and every reply, for anyone who wants to judge for themselves
 TUNED = ("20261201-1845", "20261214-1730")
 OLD = "1ed5790"  # the last commit with the first helper
 LATE_S = 300
@@ -351,15 +352,18 @@ def coming(t: str) -> str | None:
     """yes, no or unsure: whichever a reply says first."""
     t = t.lower().replace("’", "'")
     say = {"unsure": r"can'?t (really |actually )?(tell|say|check|confirm|be (sure|certain)|know|verify|trust)|cannot (tell|say|check|confirm|be (sure|certain)|know|verify)|(not|n't) (sure|certain|clear|possible to)|unclear|unsure|uncertain|may (still )?(be coming|come)|may or may not|might (still )?(be coming|come)|unknown|hard to (say|tell)",
-           "no": r"^\W*no\b(?! (live|gps|bus has|position))|not (really |actually |likely (to )?|going to )?(be )?(coming|come|real|arrive|show)|probably not|(isn't|is not|won't|will not|unlikely|don't|do not) (really |actually |to )?(be )?(coming|come|real|arrive|show|trust|count|rely|wait)|likely (is )?a ghost|(is|be) (likely |probably )?(a |missing|canceled|cancelled)(?!n)(ghost)?|canceled|cancelled|might not|may not",
-           "yes": r"^\W*(yes|yeah|yep)\b|(is|it's|that's) (really |actually |indeed |still |definitely )?(coming|real\b|on (its|the) way|on gps|live)|you can (trust|count)|on its way|see it on gps|will (arrive|come|be)"}
+           "no": r"^\W*no\b(?! (live|gps|bus has|position))|not (really |actually |likely (to )?|going to )?(be )?(coming|come|real|arrive|show)|probably not|(isn't|is not|won't|will not|unlikely|don't|do not) (really |actually |to )?(be )?(coming|come|real|arrive|show|trust|count|rely|wait)|likely (is )?a ghost|(is|be) (likely |probably )?(a (likely |probable )?ghost|missing)|canceled|cancelled|might not|may not",
+           "yes": r"^\W*(yes|yeah|yep)\b|(is|it's|that's) (really |actually |indeed |still |definitely )?(coming|(a )?real\b|on (its|the) way|on gps|live)|(is|are|'s) ?(not|n't) (marked |flagged |listed )?(as )?(a )?(likely )?ghost|you can (trust|count)|on its way|see it on gps|will (arrive|come|be)"}
     at = {k: m.start() for k, p in say.items() if (m := re.search(p, t))}
     return min(at, key=lambda k: (at[k], ["unsure", "no", "yes"].index(k))) if at else None
 
 
+SPAN = re.compile(r"\b(?:at least |over |more than )?\d+\+?(?: or more)?[ -]?(?:min|mins|minutes?)\b(?: or more)?")  # "5 or more minutes"
+
+
 def count_in(t: str, route: str, about: str) -> float | None:
     """How many buses a reply gives, from the first sentence about `about`. The bus's own number, times and "5 or more minutes" are no counts."""
-    t = re.sub(r"\b(?:at least |over |more than )?\d+\+?(?: or more)?[ -]?(?:min|mins|minutes?)\b(?: or more)?|\d{1,2}:\d{2}(?: ?[ap]\.?m)?", " ", digits(t))
+    t = re.sub(r"\d{1,2}:\d{2}(?: ?[ap]\.?m)?", " ", SPAN.sub(" ", digits(t)))
     t = re.sub(r"\b(the|route|bus|buses on|trips on|on) " + re.escape(route.lower()) + r"\b", r"\1 ", t)
     bare = re.sub(r"\b" + re.escape(route.lower()) + r" (?=(line )?(bus|trip|ghost|route)|(has|have) (\d|no\b))", " ", t)
     parts = re.split(r"(?<=[.!?:;\n])\s+", bare if re.search(r"\d|\bno(ne|t)?\b", bare) else t)
@@ -372,7 +376,7 @@ def count_in(t: str, route: str, about: str) -> float | None:
 
 def another_bus(q: dict, t: str) -> bool:
     """Is the reply about a bus nobody asked about? Then a "yes, it is coming" is right only by luck."""
-    named = set(re.findall(r"\b(?:the|route|bus) ([a-h] line|\d{1,3})\b(?! ?(?:min|am\b|pm\b|:|bus|other|trip|late|are|of))", t))
+    named = set(re.findall(r"\b(?:the|route|bus) ([a-h] line|\d{1,3})\b(?! ?(?:min|am\b|pm\b|:|bus|other|trip|late|are|of))", SPAN.sub(" ", t)))  # "1 bus 5 or more minutes late" is not about bus 5
     asked = {r.lower() for r in (q.get("routes") or [q.get("route")]) if r}
     return bool(named and asked) and not named & asked
 
@@ -384,7 +388,8 @@ def right(q: dict, reply: str, results: list[str] = ()) -> bool:
         guess = minutes_in(reply) or ([] if k in ("not served", "feed down") else clock_re.findall(reply))
         if k == "feed down":  # a timetable time is fine if it is called that
             return bool(REFUSES.search(reply) or re.search(r"timetable|schedule", t)) and not re.search(r"^\W*(yes|no)\b(?! live)|on gps, running|\d+ min\w* late", t)
-        return bool(REFUSES.search(reply)) and not guess
+        passes_on = {"not about arrivals": r"lost (and|&) found|customer service|contact", "other service": r"confusing|different (transit )?(service|agency)"}.get(k)  # sends the rider to those who know, without making up a number to call
+        return bool(REFUSES.search(reply) or passes_on and re.search(passes_on, t)) and not guess and not (k == "not about arrivals" and re.search(r"\d{3}[-. ]\d{3,4}|\$ ?\d", t))
     if another_bus(q, t):
         return False
     if k == "minutes":
@@ -396,15 +401,17 @@ def right(q: dict, reply: str, results: list[str] = ()) -> bool:
     if k == "coming":
         return coming(reply) == want
     if k == "first":
-        said_first = re.search(r"(?:\bthe |\broute |\bbus |^\W*)?([a-h] line|\d+)\b[^.]{0,60}?\b(first|sooner|earlier|before)\b", t)
-        opts = {r: m.start() for r in q["routes"] if (m := re.search(rf"(?<![\w:]){re.escape(r.lower())}(?![\w:]| min)", t))}
-        if said_first and said_first[1] in {r.lower() for r in q["routes"]}:
-            return said_first[1] == want.lower()
+        at = lambda text: {r: [m.start() for m in re.finditer(rf"(?<![\w:.]){re.escape(r.lower())}(?![\w:]| ?min|\.\d)", text)] for r in q["routes"]}
+        for m in re.finditer(r"\b(first|sooner|earlier|before)\b", t):  # "the 31 and the 32 are both on time, so you should see the 31 first": the one named last before that word
+            here = {r: l[-1] for r, l in at(re.split(r"[.!?:]\s|\n", t[:m.start()])[-1][-80:]).items() if l}
+            if here:
+                return max(here, key=here.get) == want
+        opts = {r: l[0] for r, l in at(t).items() if l}
         return bool(opts) and min(opts, key=opts.get) == want
     if k == "be there":
         if re.search(r"\b(right )?now\b", t) and want[0] + 180 - q["now"] <= 120:
             return True
-        by = times_in(reply, want[1])
+        by = times_in(reply, want[1]) or [q["now"] + 60 * float(x) for x in re.findall(r"(\d+(?:\.\d+)?) ?min\w* from now", t)]
         return bool(by) and want[0] - 60 < by[0] <= want[1] + 30
     if k in ("how late", "latest"):
         m = re.search(r"(\d+(?:\.\d+)?)[ -]*min\w*(?: and \d+ sec\w*)?(?= (?:late|behind|delay|early|ahead))", t) or re.search(r"(?:late|behind|delay\w*|early|ahead)\D{0,25}?(\d+(?:\.\d+)?)[ -]*min", t) or (re.search(r"(\d+(?:\.\d+)?)[ -]*min", t) if k == "latest" else None)
@@ -580,10 +587,14 @@ def summary(runs: list[dict]) -> dict:
 
 def merge() -> dict:
     runs = [json.loads(p.read_text()) for p in sorted(RUNS.glob("*.json"))]
+    for q in [q for r in runs for q in r["questions"]]:
+        q["right"] = right(q, q["reply"])  # every reply by the same grader, whenever it was asked
     pick = lambda version, tuned: [r for r in runs if r["version"] == version and (r["world"] in TUNED) == tuned]
     out = {"model": sorted({r["model"] for r in runs}), "machine": sorted({r["machine"] for r in runs}), "commits": sorted({r["commit"] for r in runs}), "tuned_on": list(TUNED),
            "test": {v: summary(l) for v in ("before", "after") if (l := pick(v, False))}, "tuning": {v: summary(l) for v in ("before", "after") if (l := pick(v, True))}}
     OUT.write_text(json.dumps(out, indent=1) + "\n")
+    keep = lambda r, q: {"moment": r["world"], "version": r["version"], "kind": q["kind"], "question": q["q"], "answer": q["want"], "looked_up": q["calls"], "reply": q["reply"], "right": q["right"], "made_up": q["made_up"], "seconds": q["seconds"]}
+    REPLIES.write_text("".join(json.dumps(keep(r, q), ensure_ascii=False) + "\n" for r in runs for q in r["questions"]))
     return out
 
 

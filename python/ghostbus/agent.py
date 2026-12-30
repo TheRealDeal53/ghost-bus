@@ -95,6 +95,8 @@ def unsaid(key: str, value, question: str) -> list[str]:
     plain = lambda t: tokens(re.sub(r"[a-z]+", lambda m: WORDS.get(m[0], m[0]), t.lower()))
     said, number = plain(question), lambda w: re.sub(r"(?<=\d)(st|nd|rd|th)$", "", w)
     going = {COMPASS[m[1][0]] for m in re.finditer(r"\b((?:north|south|east|west)(?:bound|(?= *(?:on|from|at|to|toward|along)\b| *[,.?!]| *$))|[nsew]b)\b", question.lower())}  # "going north on Aurora", not "to North Bend"
+    if key == "toward" and all(w in COMPASS for w in plain(str(value))):  # a bare direction has to be one the rider gave: the "SE" of an address is none
+        return [w for w in plain(str(value)) if COMPASS[w] not in going]
     same = lambda w, x: number(w) == number(x) or (min(len(w), len(x)) > 2 and not (w + x).isdigit() and (w.startswith(x) or x.startswith(w) or (len(w) > 4 and near1(w, x))))
     return [w for w in plain(str(value)) if w not in FREE.get(key, FREE["stop"]) and not (COMPASS[w] in going if re.fullmatch(r"\w+bound|[nsew]b", w) and w in COMPASS else any(same(w, x) for x in said))]
 
@@ -102,14 +104,17 @@ def unsaid(key: str, value, question: str) -> list[str]:
 def from_the_rider(calls: list, question: str) -> list[tuple]:
     """[(call, the arguments to look up, or None, what to tell the model instead)]: only what the rider said, and one look for two buses at one stop."""
     out, first = [], {}
+    sign = set(re.findall(r"\bstop (?:no\.? |number |# ?)?(\d{3,5})\b(?! ?(?:min|and\b|&))", question.lower()))
     for c in calls:
         args, no = {k: v for k, v in c["input"].items() if v not in (None, "", [])}, None
+        if len(sign) == 1 and "stop" in args and not sign & set(re.findall(r"\d+", str(args["stop"]))):
+            args["stop"] = min(sign)  # the number on the stop's sign beats any name
         for k in [k for k in args if k not in ("stop", "route", "day")]:
             if unsaid(k, args[k], question):
                 del args[k]  # it can do without: the tool then tells about both directions, or about right now
         for k in ("stop", "route"):
             if k in args and (new := unsaid(k, args[k], question)):
-                no = f'The rider never said "{" ".join(new)}". Call the tool again with the {k} they named, in their own words. If they named none, ask them which {k}.'
+                no = f'The rider never said "{" ".join(new)}". Call again with the {k} they named, in their own words.' + (" If they named no stop, use line_status." if k == "stop" else "")
         key = c["name"], " ".join(tokens(str(args.get("stop", ""))))
         if not no and c["name"] == "next_bus" and key in first:
             a = first[key]

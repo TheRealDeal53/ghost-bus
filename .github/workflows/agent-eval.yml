@@ -76,4 +76,4 @@ jobs:
         with: {pattern: "agent-*", path: bench/agent_runs, merge-multiple: true}
       - run: pip install -q numpy && python bench/agent_eval.py --merge | tee -a $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v7
-        with: {name: result, path: bench/agent_eval.json, retention-days: 90}
+        with: {name: result, path: "bench/agent_eval.json\nbench/agent_replies.jsonl", retention-days: 90}
