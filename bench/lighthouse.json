@@ -11,27 +11,12 @@
     "seo": 100,
     "agentic-browsing": 100
    },
-   "first_paint_s": 0.93,
-   "main_content_s": 0.93,
-   "blocked_ms": 1,
-   "layout_shift": 0,
-   "kib": 145,
-   "at": "2026-12-27T06:36"
-  },
-  {
-   "scores": {
-    "performance": 100,
-    "accessibility": 100,
-    "best-practices": 100,
-    "seo": 100,
-    "agentic-browsing": 100
-   },
-   "first_paint_s": 0.93,
-   "main_content_s": 0.93,
+   "first_paint_s": 0.92,
+   "main_content_s": 0.92,
    "blocked_ms": 0,
    "layout_shift": 0,
-   "kib": 145,
-   "at": "2026-12-27T06:36"
+   "kib": 152,
+   "at": "2026-12-30T12:13"
   },
   {
    "scores": {
@@ -45,8 +30,8 @@
    "main_content_s": 0.91,
    "blocked_ms": 0,
    "layout_shift": 0,
-   "kib": 145,
-   "at": "2026-12-27T06:36"
+   "kib": 152,
+   "at": "2026-12-30T12:13"
   },
   {
    "scores": {
@@ -60,8 +45,8 @@
    "main_content_s": 0.92,
    "blocked_ms": 0,
    "layout_shift": 0,
-   "kib": 145,
-   "at": "2026-12-27T21:26"
+   "kib": 152,
+   "at": "2026-12-30T12:14"
   }
  ],
  "home_desktop": [
@@ -77,8 +62,121 @@
    "main_content_s": 0.25,
    "blocked_ms": 0,
    "layout_shift": 0,
-   "kib": 145,
-   "at": "2026-12-27T06:36"
+   "kib": 152,
+   "at": "2026-12-30T12:14"
+  }
+ ],
+ "answer": [
+  {
+   "scores": {
+    "performance": 78,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.95,
+   "main_content_s": 1.7,
+   "blocked_ms": 1006,
+   "layout_shift": 0.037,
+   "kib": 814,
+   "at": "2026-12-30T12:14"
+  },
+  {
+   "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 0.92,
+   "main_content_s": 1.67,
+   "blocked_ms": 61,
+   "layout_shift": 0.044,
+   "kib": 814,
+   "at": "2026-12-30T12:14"
+  },
+  {
+   "scores": {
+    "performance": 99,
+    "accessibility": 100,
+    "best-practices": 100,
+    "seo": 100,
+    "agentic-browsing": 100
+   },
+   "first_paint_s": 1.08,
+   "main_content_s": 1.99,
+   "blocked_ms": 79,
+   "layout_shift": 0.044,
+   "kib": 813,
+   "at": "2026-12-30T12:14"
+  },
+  {
+   "scores": {
+    "performance": 99
+   },
+   "first_paint_s": 0.93,
+   "main_content_s": 1.68,
+   "blocked_ms": 99,
+   "layout_shift": 0.037,
+   "kib": 814,
+   "at": "2026-12-30T12:14"
+  },
+  {
+   "scores": {
+    "performance": 100
+   },
+   "first_paint_s": 0.93,
+   "main_content_s": 1.69,
+   "blocked_ms": 64,
+   "layout_shift": 0.044,
+   "kib": 814,
+   "at": "2026-12-30T12:14"
+  },
+  {
+   "scores": {
+    "performance": 99
+   },
+   "first_paint_s": 0.95,
+   "main_content_s": 1.7,
+   "blocked_ms": 83,
+   "layout_shift": 0.044,
+   "kib": 814,
+   "at": "2026-12-30T12:15"
+  },
+  {
+   "scores": {
+    "performance": 100
+   },
+   "first_paint_s": 0.91,
+   "main_content_s": 0.91,
+   "blocked_ms": 54,
+   "layout_shift": 0.044,
+   "kib": 814,
+   "at": "2026-12-30T12:15"
+  },
+  {
+   "scores": {
+    "performance": 99
+   },
+   "first_paint_s": 0.91,
+   "main_content_s": 1.67,
+   "blocked_ms": 105,
+   "layout_shift": 0.037,
+   "kib": 814,
+   "at": "2026-12-30T12:15"
+  },
+  {
+   "scores": {
+    "performance": 99
+   },
+   "first_paint_s": 0.91,
+   "main_content_s": 1.67,
+   "blocked_ms": 65,
+   "layout_shift": 0.044,
+   "kib": 814,
+   "at": "2026-12-30T12:15"
   }
  ],
  "answer_before_the_map_waited": [
@@ -126,53 +224,6 @@
    "layout_shift": 0,
    "kib": 788,
    "at": "2026-12-27T06:37"
-  }
- ],
- "answer": [
-  {
-   "scores": {
-    "performance": 100,
-    "accessibility": 100,
-    "best-practices": 100,
-    "seo": 100,
-    "agentic-browsing": 100
-   },
-   "first_paint_s": 0.92,
-   "main_content_s": 1.68,
-   "blocked_ms": 45,
-   "layout_shift": 0.044,
-   "kib": 745,
-   "at": "2026-12-27T21:26"
-  },
-  {
-   "scores": {
-    "performance": 100,
-    "accessibility": 100,
-    "best-practices": 100,
-    "seo": 100,
-    "agentic-browsing": 100
-   },
-   "first_paint_s": 0.93,
-   "main_content_s": 1.69,
-   "blocked_ms": 18,
-   "layout_shift": 0.037,
-   "kib": 745,
-   "at": "2026-12-27T21:26"
-  },
-  {
-   "scores": {
-    "performance": 99,
-    "accessibility": 100,
-    "best-practices": 100,
-    "seo": 100,
-    "agentic-browsing": 100
-   },
-   "first_paint_s": 0.91,
-   "main_content_s": 1.67,
-   "blocked_ms": 84,
-   "layout_shift": 0,
-   "kib": 746,
-   "at": "2026-12-27T21:26"
   }
  ]
 }

@@ -9,7 +9,7 @@
 | Load, one process, no cache | **200 requests/s at p95 3 ms**, p99 8.5 ms, no errors; 400/s at p95 126 ms (open loop) | `bench/load.json` |
 | Speed-ups, the code before against the code after | p95 under load **871 → 3.4 ms**; average delay per route over 30 M rows **47 → 0.5 ms**; the seven benchmark queries **6.0×** | `bench/before_after.json` |
 | Riders at once | **5,000 simulated riders** on one server process, 750 requests/s, p95 **29 ms**, 34 failed of 149,985; the code before: 1.1 s | `bench/before_after.json` |
-| Page quality, live site on a simulated mid-range phone | Lighthouse **100 in every category** on the home page (0.9 s to draw, 145 KB); 99–100 for speed and 100 for the rest on a bus's page | `bench/lighthouse.json` |
+| Page quality, live site on a simulated mid-range phone | Lighthouse **100 in every category** on the home page (0.9 s to draw, 152 KB); on a bus's page 99–100 for speed in eight of nine runs, 78 in the other | `bench/lighthouse.json` |
 | New feed file to fresh answers | **49 ms** (p95 63 ms) for 703 buses, 1,411 trips and 40,231 stop predictions at rush hour | `bench/live_path.json` |
 | Missing buses | 88 of 102 warnings right (**86 %**), **69 %** of missing buses found, **43 % before they were due**. The rule it replaced: 79 %, 73 %, none early. Seven days, each judged by a model that never saw it | `data/eval/noshow_metrics.json` |
 | Commute alerts | **89.1 %** of 2,699 alerts right in a replay of 10,043 commutes, and quiet for 94.7 % of the buses that were fine | `data/eval/alerts_metrics.json` |
@@ -112,9 +112,9 @@ code's runs read 5 to 41 ms. When all 5,000 arrived within 20 seconds, some firs
 **One feed file, end to end** (`bench/live_path.py`): at rush hour a new file becomes fresh statuses for the whole network in 49 ms, and one rider's answer takes 7 ms more (45 and 6 ms before the larger models of Dec 29).
 On the live server, 40 refreshes on a Saturday night took a median 107 ms and at most 158 ms, download included.
 
-**The page.** Lighthouse 13.9.1 on the live site, phone profile (150 ms round trips, 1.6 Mbit/s, CPU slowed 4×), saved in `bench/lighthouse.json`. The home page scored 100 in every
-category in all four runs. A bus's page scored 84, 87 and 100 for speed: the map was drawn before the answer, which then pushed it down (a shift of up to 0.32; over 0.1 counts as a problem).
-On phones the map now waits for the answer: 99, 100 and 100, with a shift of at most 0.04. A browser test fails if it comes back.
+**The page.** Lighthouse 13.9.1 on the live site, phone profile (150 ms round trips, 1.6 Mbit/s, CPU slowed 4×), measured again on Dec 30 with `bench/lighthouse.py`. The home page scored 100 in every
+category in all three runs. A bus's page scored 99 or 100 for speed in eight of nine runs. In the other it scored 78, because something blocked it for a second; it did not happen again, so the cause is not known.
+On Dec 27 that page still scored 84 and 87 in two of three runs: the map was drawn before the answer, which then pushed it down (a shift of up to 0.32; over 0.1 counts as a problem). On phones the map now waits for the answer, and the shift is at most 0.04. A browser test fails if it comes back.
 
 ## Where the time goes — `docker/profile.sh` (Linux, perf + bpftrace) → `data/profile/`
 
