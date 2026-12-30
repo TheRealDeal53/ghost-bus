@@ -29,9 +29,9 @@ jobs:
       - uses: actions/setup-python@v6
         with: {python-version: "3.12", cache: pip}
       - run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release -DGHOSTDB_NATIVE=OFF && cmake --build engine/build --target ghostdb -j4
-      - run: pip install -q $(python -c "import tomllib; print(*tomllib.load(open('deploy/vercel/pyproject.toml', 'rb'))['project']['dependencies'])") pytest httpx prometheus-client xgboost pandas requests uvicorn playwright   # Chrome is already on the runner
+      - run: pip install -q $(python -c "import tomllib; print(*tomllib.load(open('deploy/vercel/pyproject.toml', 'rb'))['project']['dependencies'])") pytest httpx prometheus-client xgboost pandas requests uvicorn playwright "mcp>=1.30,<2" mcp-types langgraph   # Chrome is already on the runner
       - run: python deploy/prepare.py
-      - name: engine client, prediction pipeline, API, alerts, logging, ingest, and the site in a real browser
+      - name: engine client, prediction pipeline, API, alerts, AI helper, logging, ingest, and the site in a real browser
         run: |
           PYTHONPATH=python python -m pytest -q -rs python/tests | tee out.txt
           ! grep -q SKIPPED out.txt   # here everything is installed, so a skipped test is a broken setup

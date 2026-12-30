@@ -42,13 +42,16 @@ from typing import Literal
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the vendored modules next to this file
 import _commute as cw  # noqa: E402
+import _helper as helper  # noqa: E402
 import _looks as looks  # noqa: E402
+import _mcp_http as mcp_http  # noqa: E402
 import _noshow as ns  # noqa: E402
 import _nowcast as nc  # noqa: E402
 import _obs as obs  # noqa: E402
@@ -480,19 +483,15 @@ def timetable(si: int, rids: list[int], now: float, skip: set, n: int = 3) -> li
     out = []
     for back in (-1, 0, 1, 2, 3):  # yesterday's service day runs past midnight; some routes skip weekends
         day = service_day(now, back)
-        out += [{"time": when, "headsign": head} for when, trip, _, head in departures(si, rids, day) if when > now and (trip, day) not in skip]
+        out += [{"time": when, "headsign": head, "dir": int(PACK.trip_dir[PACK.ix[trip]])} for when, trip, _, head in departures(si, rids, day) if when > now and (trip, day) not in skip]
         if len(out) >= n:
             break
     return sorted(out, key=lambda x: x["time"])[:n]
 
 
-@app.get("/api/arrivals")
-def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(60, ge=5, le=120), route: str | None = Query(None, max_length=60)):
-    si = PACK.stop_index.get(stop_id)
-    if si is None:
-        raise HTTPException(404, "unknown stop")
+def arrivals_at(s: dict, si: int, horizon_min: int = 60, route: str | None = None) -> dict:
+    """What is coming to one stop, and with a route also what its timetable says next. s: snapshot(), or EMPTY without live data."""
     rids = route_ids(route) if route else None
-    s = snapshot()
     now, out = time.time(), []
     for t in s["trips"]:
         if t["status"] == "ended" or t["sched"] is None or (route and t["route"].lower() != route.lower()):
@@ -520,7 +519,47 @@ def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(
         shown = {a["trip"] for a in out}
         skip = {(t["trip"], t["start_date"]) for t in s["trips"] if t["trip"] in shown or t["status"] in ("ended", "canceled", "likely_ghost")}
         extra = {"route": PACK.meta["route_names"][rids[0]], "scheduled": timetable(si, rids, now, skip)}
-    return cached({**meta(s), "server_time": int(now), "stop_id": stop_id, "stop": NAMES[si], **extra, "arrivals": out[:25]})
+    return {**extra, "arrivals": out[:25]}
+
+
+@app.get("/api/arrivals")
+def arrivals(stop_id: str = Query(..., max_length=20), horizon_min: int = Query(60, ge=5, le=120), route: str | None = Query(None, max_length=60)):
+    si = PACK.stop_index.get(stop_id)
+    if si is None:
+        raise HTTPException(404, "unknown stop")
+    if route:
+        route_ids(route)
+    s = snapshot()
+    return cached({**meta(s), "server_time": int(time.time()), "stop_id": stop_id, "stop": NAMES[si], **arrivals_at(s, si, horizon_min, route)})
+
+
+# ---------------------------------------------------------------- for AI assistants
+HELPER = helper.Helper(sys.modules[__name__])
+_asked: list[float] = []
+
+
+@app.post("/mcp")
+@app.post("/api/mcp")
+async def mcp(request: Request):
+    """The tools of _helper.py for any assistant that speaks the Model Context Protocol. Public data, read only, no account, so any origin may ask."""
+    raw, now = await request.body(), time.time()
+    if len(raw) > mcp_http.MAX_BYTES:
+        raise HTTPException(413, "That request is too long.")
+    _asked[:] = [t for t in _asked if now - t < 60]
+    if len(_asked) >= 300:
+        raise HTTPException(429, "Too many questions at once. Try again in a minute.", headers={"Retry-After": "30"})
+    _asked.append(now)
+
+    def call(name: str, args: dict) -> tuple[str, bool]:
+        try:
+            out = HELPER.call(name, args)
+        except helper.Unclear as e:
+            inc("ghostbus_tool_calls_total", tool=name, result="unclear")
+            return str(e), True
+        inc("ghostbus_tool_calls_total", tool=name, result="answered" if out.get("found", True) else "not found")
+        return json.dumps(out, ensure_ascii=False), False
+    code, body = await run_in_threadpool(mcp_http.answer, raw, request.headers, helper.TOOLS, call, {"name": "ghost-bus", "title": "Ghost Bus", "version": "1.0.0", "websiteUrl": helper.SITE}, helper.ABOUT)
+    return Response(status_code=code) if body is None else JSONResponse(body, code, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/predictions")

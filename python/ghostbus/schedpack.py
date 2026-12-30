@@ -145,6 +145,24 @@ class Pack:
                 out.setdefault(name, []).append((" / ".join(sorted(heads, key=lambda x: -heads[x])[:2]), stops))
         return out
 
+    def busy(self) -> list[int]:
+        """How many of the schedule's trips stop at each stop: of two stops with one name, people mostly mean the busier one."""
+        n = np.bincount(self.prof_pat[self.trip_prof], minlength=len(self.pat_end) - 1)
+        out = np.zeros(len(self.meta["stops"]), np.int64)
+        np.add.at(out, self.pat_stop, np.repeat(n, np.diff(self.pat_end)))
+        return out.tolist()
+
+    def last_day(self) -> str:
+        """The last day this timetable is meant for: Metro changes its routes twice a year. (A few odd services are listed far beyond it.)"""
+        n = dict(zip(self.meta["services"], np.bincount(self.trip_svc, minlength=len(self.meta["services"])).tolist()))
+        ends = sorted((c["end_date"], n.get(c["service_id"], 0)) for c in self.meta["calendar"])
+        half, seen = sum(k for _, k in ends) / 2, 0
+        for day, k in ends:
+            seen += k
+            if seen >= half:
+                return day
+        return "99991231"
+
     def services(self, yyyymmdd: str) -> np.ndarray:
         """Which services run on this date (bool per service)."""
         on = self._svc.get(yyyymmdd)

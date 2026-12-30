@@ -13,8 +13,8 @@ BASE = sys.argv[1].rstrip("/")
 fails = []
 
 
-def call(path, body=None):
-    req = urllib.request.Request(BASE + path, headers={"content-type": "application/json", "user-agent": "ghostbus-smoke/1.0"},
+def call(path, body=None, headers=None):
+    req = urllib.request.Request(BASE + path, headers={"content-type": "application/json", "user-agent": "ghostbus-smoke/1.0", **(headers or {})},
                                  data=None if body is None else json.dumps(body).encode())
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
@@ -65,6 +65,11 @@ if a:  # a report marked as a check (eight zeros): it goes the whole way, and is
             break
         time.sleep(2)
     check("and can be read back", [r["id"] for r in back] == [probe], len(back))
+mcp = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+code, b = call("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "next_bus", "arguments": {"stop": "3rd and pike", "route": "7", "toward": "downtown"}, "_meta": mcp}},
+               {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "next_bus"})
+said = json.loads(json.loads(b)["result"]["content"][0]["text"])["answer"] if code == 200 else ""
+check("AI assistants get an answer", "7 toward" in said, said[:110] or code)
 r = get("/api/reports")
 check("rider reports", r.get("days") == 7 and not any(x["id"].startswith("00000000") for x in r["reports"]), len(r.get("reports", [])))
 check("errors are listed", "days" in get("/api/errors"))

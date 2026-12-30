@@ -7,7 +7,7 @@
 * data/noshow.npz      how often no bus came, by situation (noshow.py)
 * data/ghostdb.tar     GhostDB snapshot of the archive (queried live by the C++ engine)
 * api/_*.py            shared code copied verbatim from python/ghostbus
-* public/stops.json    stop names and positions, for on-device "near me" and search
+* public/stops.json    stop names, positions and how many trips stop there, for on-device "near me" and search
 * public/routes.json   each route's directions and their stops (positions in stops.json), for the bus + stop search
 * public/results.json  measured results shown on the pages
 """
@@ -30,15 +30,14 @@ for d in ("data", "api", "public"):
 
 for f in ("schedpack.npz", "nowcast.npz", "noshow.npz"):
     shutil.copy(MODELS / f, OUT / "data" / f)
-for f in ("nowcast.py", "looks.py", "noshow.py", "schedpack.py", "trees.py", "commute.py", "obs.py"):
+for f in ("nowcast.py", "looks.py", "noshow.py", "schedpack.py", "trees.py", "commute.py", "obs.py", "names.py", "helper.py", "mcp_http.py"):
     shutil.copy(ROOT / "python" / "ghostbus" / f, OUT / "api" / f"_{f}")
-z = np.load(MODELS / "schedpack.npz")
-meta = json.loads(z["meta"].tobytes().decode())
-served = np.unique(z["pat_stop"])
-stops = [[meta["stops"][i], meta["stop_names"][i], round(float(z["stop_lat"][i]), 5), round(float(z["stop_lon"][i]), 5)] for i in served]
+pack = Pack(MODELS / "schedpack.npz")
+served, busy = np.unique(pack.pat_stop), pack.busy()
+stops = [[pack.meta["stops"][i], pack.meta["stop_names"][i], round(float(pack.stop_lat[i]), 5), round(float(pack.stop_lon[i]), 5), busy[i]] for i in served]
 (OUT / "public" / "stops.json").write_text(json.dumps(stops, separators=(",", ":")))
 at = {int(i): k for k, i in enumerate(served)}
-routes = {r: [[head, [at[i] for i in ix]] for head, ix in ds] for r, ds in Pack(MODELS / "schedpack.npz").directions().items()}
+routes = {r: [[head, [at[i] for i in ix]] for head, ix in ds] for r, ds in pack.directions().items()}
 (OUT / "public" / "routes.json").write_text(json.dumps(routes, separators=(",", ":")))
 
 # one archive instead of a directory: Vercel's function bundler dropped the *.gdb segment files

@@ -9,7 +9,7 @@ $PY deploy/prepare.py
 export GHOSTDB_LIB="${GHOSTDB_LIB:-$(ls "$PWD"/engine/build/libghostdb.{dylib,so} 2>/dev/null | head -1)}"
 T=python/tests
 $PY -m pytest -q $T/test_live_api.py $T/test_commute.py & a=$!
-$PY -m pytest -q $T/test_ghostbus.py $T/test_ingest.py $T/test_prediction.py $T/test_obs.py $T/test_monitoring.py & b=$!
+$PY -m pytest -q $T/test_ghostbus.py $T/test_ingest.py $T/test_prediction.py $T/test_obs.py $T/test_monitoring.py $T/test_helper.py & b=$!
 $PY -m pytest -q $T/test_browser.py & c=$!
 wait $a  # each on its own line: with "&&" a failure here would not stop the script
 wait $b

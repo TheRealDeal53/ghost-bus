@@ -19,18 +19,18 @@ function near1(a, b) {  // at most one letter wrong, missing or extra
 }
 // How badly the typed words fit a name: 0 is exact, Infinity is no match. Every typed word must match.
 function misfit(q, words) {
-  if (q.length === words.length && q.every((t, i) => t === words[i])) return -.5;  // the whole name, in order
+  if (q.length === words.length && q.every((t, i) => t === words[i])) return -5;  // the whole name, in order
   let cost = 0, prev = -1;
   for (const t of q) {
     let best = Infinity, at = -1;
     words.forEach((w, i) => {
-      const c = w === t ? 0 : /^\d+$/.test(t) && w.replace(/(st|nd|rd|th)$/, "") === t ? .2 : w.startsWith(t) ? 1 : t.length > 4 && /^[a-z]+$/.test(t) && (near1(t, w) || near1(t, w.slice(0, t.length))) ? 3 : Infinity;
+      const c = w === t ? 0 : /^\d+$/.test(t) && w.replace(/(st|nd|rd|th)$/, "") === t ? 2 : w.startsWith(t) ? 10 : t.length > 4 && /^[a-z]+$/.test(t) && (near1(t, w) || near1(t, w.slice(0, t.length))) ? 30 : Infinity;
       if (c < best || (c === best && at <= prev && i > prev)) { best = c; at = i; }
     });
     if (best === Infinity) return Infinity;
-    cost += best + (at < prev ? .5 : 0); prev = at;
+    cost += best + (at < prev ? 5 : 0); prev = at;
   }
-  return cost + words.length * .01;
+  return cost;
 }
 const short = (r) => { r = String(r || ""); return /^[A-H] Line$/.test(r) ? r[0] : r.length <= 4 ? r : r.split(/[ -]/).map((w) => w[0]).join(""); };
 const routeKey = (t) => t.toLowerCase().replace(/\b(bus|route|rapidride|rapid ride|metro|line|the)\b/g, " ").replace(/[^a-z0-9]+/g, "").replace(/^([a-h])line$/, "$1");
@@ -94,22 +94,24 @@ function stopOption(net, i, route, extra) {
 function busOptions(net, t) {
   const k = routeKey(t), q = tokens(t), raw = t.trim().toLowerCase(), exact = exactRoute(net, t);
   const l = exact && /[a-z]/i.test(k) ? [{ r: exact, c: 0 }]  // a lettered line: nothing longer to type
-    : net.names.map((r) => { const x = routeKey(r), to = net.routes[r].map((d) => d[0]).join(" "); return { r, c: x === k ? 0 : (k && x.startsWith(k)) || r.toLowerCase().startsWith(raw) ? 1 : q.length && /[a-z]{3}/i.test(t) && misfit(q, tokens(`${r} ${to}`)) < 9 ? 2 : 9 }; });
+    : net.names.map((r) => { const x = routeKey(r), to = net.routes[r].map((d) => d[0]).join(" "); return { r, c: x === k ? 0 : (k && x.startsWith(k)) || r.toLowerCase().startsWith(raw) ? 1 : q.length && /[a-z]{3}/i.test(t) && misfit(q, tokens(`${r} ${to}`)) < Infinity ? 2 : 9 }; });
   return l.filter((o) => o.c < 9).sort((a, b) => a.c - b.c).slice(0, 5).map(({ r }) => ({ to: { route: r }, html: `<b class="tag">${esc(short(r))}</b><span>${esc(/^\d/.test(r) ? `Route ${r}` : r)}<small>${net.routes[r].map((d) => esc(d[0])).join(" ↔ ")}</small></span>` }));
 }
 function stopOptions(net, t, bus) {
   const q = tokens(t), id = t.replace(/^#/, "").trim(), far = (i) => (here ? metres(net.stops[i]) : 0);
-  const order = (ix) => ix.map((i) => [i, net.stops[i][0] === id ? -1 : q.length ? misfit(q, net.words[i]) : Infinity]).filter((x) => x[1] < Infinity).sort((a, b) => a[1] - b[1] || far(a[0]) - far(b[0])).map((x) => x[0]);
+  const order = (ix) => ix.map((i) => [i, net.stops[i][0] === id ? -10 : q.length ? misfit(q, net.words[i]) : Infinity]).filter((x) => x[1] < Infinity).sort((a, b) => a[1] - b[1] || far(a[0]) - far(b[0]) || net.stops[b[0]][4] - net.stops[a[0]][4]).map((x) => x[0]);  // of equal matches the closest, or else the busiest
   const all = (n) => order(net.stops.map((_, i) => i)).slice(0, n).map((i) => stopOption(net, i, null, servedBy(net, i)));
   if (!bus) return all(10);
-  const dirs = net.routes[bus], fit = (i) => (net.stops[i][0] === id ? -1 : misfit(q, net.words[i])), hits = dirs.map(([, ix]) => order(ix).slice(0, 5)), found = hits.find((h) => h.length)?.[0], groups = [];
-  dirs.forEach(([head, ix], d) => {
-    let hit = hits[d], extra, rank = hit.length ? fit(hit[0]) : Infinity;
-    if (!hit.length && found != null) {  // the other way often stops a block over, under another name
-      const [, , la, lo] = net.stops[found], gap = (i) => metresFrom(net.stops[i], la, lo), n = ix.reduce((a, b) => (gap(b) < gap(a) ? b : a));
-      if (gap(n) < 400) { hit = [n]; extra = "closest stop this way"; }
+  const dirs = net.routes[bus], fit = (i) => (net.stops[i][0] === id ? -10 : misfit(q, net.words[i])), hits = dirs.map(([, ix]) => order(ix).slice(0, 5)), rank = (h) => (h.length ? fit(h[0]) : Infinity), groups = [];
+  const best = Math.min(...hits.map(rank)), found = hits.filter((h) => h.length && rank(h) === best).map((h) => h[0]).sort((a, b) => net.stops[b][4] - net.stops[a][4])[0];
+  const gap = (i) => metresFrom(net.stops[i], net.stops[found][2], net.stops[found][3]);
+  if (found != null) dirs.forEach(([head, ix], d) => {
+    let hit = hits[d], extra;
+    if (rank(hit) > best + 5 && !(hit.length && gap(hit[0]) < 400)) {  // the other way often stops a block over, under another name; the same corner in another town is not what was typed
+      const n = ix.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+      hit = gap(n) < 400 ? [n] : []; extra = "closest stop this way";
     }
-    if (hit.length) groups.push({ rank, list: [{ head: `Toward ${head}` }, ...hit.map((i) => stopOption(net, i, bus, extra))] });
+    if (hit.length) groups.push({ rank: extra ? Infinity : rank(hit), list: [{ head: `Toward ${head}` }, ...hit.map((i) => stopOption(net, i, bus, extra))] });
   });
   const out = groups.sort((a, b) => a.rank - b.rank).flatMap((g) => g.list);  // what was typed comes before what is merely close
   if (!out.length) { const l = all(6); if (l.length) out.push({ head: `The ${bus} does not stop there. These buses do:` }, ...l); }

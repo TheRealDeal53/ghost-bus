@@ -130,29 +130,28 @@ def test_local_backend_tool_roundtrip():
         seen.append(body)
         if len(seen) == 1:
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "find_stop", "arguments": {"query": "3rd & Pike"}}}]}})
+                {"function": {"name": "next_bus", "arguments": {"stop": "3rd & Pike"}}}]}})
         return httpx.Response(200, json={"message": {"role": "assistant", "content": "The 7 is 4 min away."}})
 
-    tools = [{"name": "find_stop", "description": "find a stop", "schema": {"type": "object",
-              "properties": {"query": {"type": "string"}}, "required": ["query"]}}]
-    b = LocalBackend(tools, model="test-model")
+    tools = [{"name": "next_bus", "description": "the next bus", "schema": {"type": "object",
+              "properties": {"stop": {"type": "string"}}, "required": ["stop"]}}]
+    b = LocalBackend(tools, "Be brief.", model="test-model")
     b.http = httpx.AsyncClient(base_url="http://ollama", transport=httpx.MockTransport(handler))
 
     async def go():
         msgs = b.start("when is the 7 at 3rd & Pike?")
         msgs, text, calls = await b.turn(msgs)
-        assert calls == [{"id": "call_0", "name": "find_stop", "input": {"query": "3rd & Pike"}}]
-        msgs = b.results(msgs, [(calls[0], "x" * 10000, False)])
+        assert calls == [{"id": "call_0", "name": "next_bus", "input": {"stop": "3rd & Pike"}}]
+        msgs = b.results(msgs, [(calls[0], "4 min", False), (calls[0], "Which stop?", True)])
         msgs, text, calls = await b.turn(msgs)
         return msgs, text, calls
 
     msgs, text, calls = asyncio.run(go())
     assert text == "The 7 is 4 min away." and calls == []
-    assert seen[0]["tools"][0]["function"]["parameters"]["required"] == ["query"]
-    tool_msg = seen[1]["messages"][-1]
-    assert tool_msg["role"] == "tool" and tool_msg["tool_name"] == "find_stop"
-    assert len(tool_msg["content"]) < 6100            # long results are trimmed for the small context
-    assert seen[1]["messages"][-2]["tool_calls"]      # assistant tool call is echoed back
+    assert seen[0]["tools"][0]["function"]["parameters"]["required"] == ["stop"] and seen[0]["messages"][0] == {"role": "system", "content": "Be brief."}
+    ok, bad = seen[1]["messages"][-2:]
+    assert (ok["role"], ok["tool_name"], ok["content"]) == ("tool", "next_bus", "4 min") and bad["content"] == "ERROR: Which stop?"
+    assert seen[1]["messages"][-3]["tool_calls"]      # the assistant's own tool call is echoed back
 
 
 def test_predictor_separates_service_days():

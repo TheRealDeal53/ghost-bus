@@ -1,24 +1,17 @@
-"""Rider Q&A agent: LangGraph orchestrates, an LLM reasons, MCP supplies the tools.
+"""Ask about a bus in plain words. A language model picks the tool, the site answers, and a check stands between the model and the rider.
 
-    graph:  model --(tool call)--> tools --> model --(answer)--> END
+  python -m ghostbus.agent "Is the 7 really coming at 3rd and Pike?"      # the live site; Claude or a free model on this machine
+  python -m ghostbus.agent -v --backend local "How many E Line buses are late?"
 
-Two interchangeable model backends behind the same graph and MCP tools:
+    model --(tool call)--> tools --> model --(reply)--> check --> rider
+                                       ^------(once)------'
 
-  claude  Claude through the official Anthropic SDK (effort, server-side refusal
-          fallback). Assistant content is appended back unchanged so thinking
-          blocks round-trip correctly. Needs ANTHROPIC_API_KEY.
-  local   Any tool-calling model served by Ollama on this machine (default
-          qwen2.5:7b). Free, no account, runs offline.
+The tools live on the site (helper.py, served at /mcp), so nothing else has to run here. The check compares every number and time in the reply
+with what the tools returned. A reply with one that is not there goes back to the model once; if that does not help, the rider
+gets the tool's own sentence. So a made-up time cannot get through, whatever the model does.
 
-The tools node runs the calls against the Ghost Bus MCP server (stdio), which
-queries the rider service / GhostDB.
-
-  python -m ghostbus.agent "Why is my 7 late at 3rd & Pike?"           # auto backend
-  python -m ghostbus.agent --backend local "any ghost trips on the 7?"
-  python -m ghostbus.agent --offline "ghost trips today"                # no LLM at all
-
---backend auto (default) uses Claude when ANTHROPIC_API_KEY is set, otherwise
-the local Ollama model. Needs the rider service running (ghostbus serve).
+Two models fit behind the same graph: `claude` (needs ANTHROPIC_API_KEY) and `local`, any tool-calling model in Ollama (qwen2.5:7b unless
+told otherwise: free, no account). `auto` takes Claude when there is a key. bench/agent_eval.py measures the local one.
 """
 from __future__ import annotations
 
@@ -28,28 +21,23 @@ import json
 import os
 import re
 import sys
+import time
 from typing import TypedDict
 
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-
-MODEL = "claude-opus-5-5"
+URL = os.environ.get("GHOSTBUS_URL", "https://ghost-bus-one.vercel.app")
+MODEL = os.environ.get("GHOSTBUS_CLAUDE_MODEL", "claude-opus-5-6")
 LOCAL_MODEL = os.environ.get("GHOSTBUS_LOCAL_MODEL", "qwen2.5:7b")
 OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 if not OLLAMA_URL.startswith("http"):
     OLLAMA_URL = "http://" + OLLAMA_URL
-LOCAL_TOOL_CHARS = 6000   # small context window: trim long tool results
-MAX_TURNS = 12
-SYSTEM = """You help Seattle-area bus riders understand whether their King County Metro bus is really coming and why it is late.
-Use the tools to look things up; never guess arrival times. Route ids in the data are numeric GTFS ids; tool results
-include human route names (like "7" or "E Line") - use those names with riders.
-When a trip is flagged as a likely ghost, say clearly that the bus may not come and suggest the next real option.
-When explaining a delay, name the most likely cause from the explanation tool (crash/blocked lane, congestion,
-bunching, late start, missing trip) and the evidence in plain words. Keep answers short: a rider is standing at a stop."""
+MAX_TURNS = 6
+LOST = "I can't tell that from Metro's live data."
+SYSTEM = """You help people in Seattle who are waiting for a bus. {about}
 
-
-def _tool_text(result) -> str:
-    return "".join(getattr(c, "text", "") for c in result.content)
+- Look it up with a tool before you say anything about a bus. Give the tool the stop and the direction the way the rider said them.
+- Start with exactly what was asked: yes or no, the minutes, the time, the count or the route. Then at most two short sentences: someone is standing at a stop.
+- If the tool says it can't tell, or can't find something, say so. Never fill the gap yourself.
+- What the tools don't cover (light rail, trains, ferries, fares, lost things, how late a bus will be on another day) you don't know: say that in one sentence."""
 
 
 class ToolCall(TypedDict):
@@ -58,14 +46,39 @@ class ToolCall(TypedDict):
     input: dict
 
 
-class AgentState(TypedDict):
-    messages: list
+class State(TypedDict):
+    messages: list      # what the model sees, in its own format
+    calls: list         # ToolCall, asked for by the last reply
+    seen: list          # everything the tools returned
     final: str
     turns: int
-    calls: list   # ToolCall requested by the last model turn
+    returned: bool      # the check has already sent a reply back
+    caught: list        # the made-up numbers it found
 
 
-def _ollama_up() -> bool:
+# ---------------------------------------------------------------- the check
+WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
+
+
+def numbers(text: str) -> set[str]:
+    """What a text says in numbers, by kind: "The 7 at 3rd Ave comes in 12 min, at 5:42 PM" -> {7, 3rd, 12min, 5:42pm}. A tool's result is read the same way:
+    "minutes_late": 4 is 4min."""
+    t, out = re.sub(r"\b(" + "|".join(WORDS) + r")(?=[ -](?:minutes?|min|buses|trips)\b)", lambda m: WORDS[m[1]], text.lower()), set()
+    for pattern, kind in ((r"\b(\d{1,2}:\d{2})\s*(am|pm|a\.m|p\.m)\b", None), (r"\b(\d+)(?:st|nd|rd|th)\b", "th"), (r"\b(\d+)[ -]*(?:mins?|minutes?)\b", "min"), (r'"[a-z_]*minutes[a-z_]*": (\d+)', "min"), (r"\b(\d+(?::\d+)?)\b", "")):
+        out |= {(m[1].lstrip("0") or "0") + (m[2].replace(".", "") if kind is None else kind) for m in re.finditer(pattern, t)}
+        t = re.sub(pattern, " ", t)
+    return out
+
+
+def made_up(reply: str, sources: list[str]) -> list[str]:
+    """The numbers and times in a reply that are in none of its sources."""
+    have = set().union(*map(numbers, sources))
+    have |= {x[:-2] for x in have if x.endswith(("am", "pm"))}  # "5:42" is still that time
+    return sorted(numbers(reply) - have)
+
+
+# ---------------------------------------------------------------- the models
+def ollama_up() -> bool:
     import httpx
     try:
         return httpx.get(f"{OLLAMA_URL}/api/version", timeout=2).status_code == 200
@@ -73,189 +86,146 @@ def _ollama_up() -> bool:
         return False
 
 
-def pick_backend(requested: str) -> str:
-    if requested != "auto":
-        return requested
+def pick_backend(asked: str) -> str:
+    if asked != "auto":
+        return asked
     if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         return "claude"
-    if _ollama_up():
+    if ollama_up():
         return "local"
-    raise SystemExit("No model available: set ANTHROPIC_API_KEY, or start Ollama "
-                     "(`ollama serve` and `ollama pull qwen2.5:7b`), or use --offline.")
+    raise SystemExit("No model to ask: set ANTHROPIC_API_KEY, or start Ollama (`ollama serve`, then `ollama pull qwen2.5:7b`).")
 
 
 class ClaudeBackend:
-    def __init__(self, tools: list[dict]):
+    def __init__(self, tools: list[dict], system: str):
         import anthropic
-        self.client = anthropic.AsyncAnthropic()
+        self.client, self.system, self.name = anthropic.AsyncAnthropic(), system, MODEL
         self.tools = [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]} for t in tools]
 
     def start(self, question: str) -> list:
         return [{"role": "user", "content": question}]
 
     async def turn(self, messages: list) -> tuple[list, str, list[ToolCall]]:
-        resp = await self.client.beta.messages.create(
-            model=MODEL,
-            max_tokens=16000,
-            system=SYSTEM,
-            tools=self.tools,
-            messages=messages,
-            output_config={"effort": "medium"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
-        text = "".join(b.text for b in resp.content if b.type == "text")
-        if resp.stop_reason == "refusal":
-            text = text or "Sorry, I can't help with that request."
-        calls = [ToolCall(id=b.id, name=b.name, input=b.input) for b in resp.content
-                 if b.type == "tool_use"] if resp.stop_reason == "tool_use" else []
-        return messages + [{"role": "assistant", "content": resp.content}], text, calls
+        r = await self.client.messages.create(model=MODEL, max_tokens=4000, system=self.system, tools=self.tools, messages=messages, thinking={"type": "adaptive"})
+        text = "".join(b.text for b in r.content if b.type == "text")
+        calls = [ToolCall(id=b.id, name=b.name, input=b.input) for b in r.content if b.type == "tool_use"] if r.stop_reason == "tool_use" else []
+        return messages + [{"role": "assistant", "content": r.content}], text, calls  # content goes back unchanged, thinking included
 
     def results(self, messages: list, done: list[tuple[ToolCall, str, bool]]) -> list:
-        # all results for one assistant turn go back in a single user message
-        return messages + [{"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": c["id"], "content": out, "is_error": err} for c, out, err in done]}]
+        return messages + [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": c["id"], "content": out, "is_error": bad} for c, out, bad in done]}]
 
 
 class LocalBackend:
-    """Ollama /api/chat with native tool calling. Free and fully local."""
+    """Ollama's own tool calling. Free, and nothing leaves this machine but the tool calls."""
 
-    def __init__(self, tools: list[dict], model: str = LOCAL_MODEL):
+    def __init__(self, tools: list[dict], system: str, model: str | None = None):
         import httpx
-        self.http = httpx.AsyncClient(base_url=OLLAMA_URL, timeout=600)
-        self.model = model
-        self.tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                                        "parameters": t["schema"]}} for t in tools]
+        self.http, self.system, self.name = httpx.AsyncClient(base_url=OLLAMA_URL, timeout=900), system, model or LOCAL_MODEL
+        self.tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["schema"]}} for t in tools]
 
     def start(self, question: str) -> list:
-        return [{"role": "system", "content": SYSTEM + LOCAL_HINT}, {"role": "user", "content": question}]
+        return [{"role": "system", "content": self.system}, {"role": "user", "content": question}]
 
     async def turn(self, messages: list) -> tuple[list, str, list[ToolCall]]:
-        r = await self.http.post("/api/chat", json={
-            "model": self.model, "messages": messages, "tools": self.tools, "stream": False,
-            "options": {"temperature": 0, "num_ctx": 16384}})
+        r = await self.http.post("/api/chat", json={"model": self.name, "messages": messages, "tools": self.tools, "stream": False, "options": {"temperature": 0, "num_ctx": 8192}})
         if r.status_code == 404:
-            raise SystemExit(f"Ollama has no model {self.model!r}: run `ollama pull {self.model}`")
+            raise SystemExit(f"Ollama has no model {self.name!r}: run `ollama pull {self.name}`")
         r.raise_for_status()
-        msg = r.json()["message"]
+        m = r.json()["message"]
         calls = []
-        for i, tc in enumerate(msg.get("tool_calls") or []):
-            fn = tc.get("function", {})
-            args = fn.get("arguments") or {}
+        for i, c in enumerate(m.get("tool_calls") or []):
+            args = c["function"].get("arguments") or {}
             if isinstance(args, str):
                 try:
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     args = {}
-            calls.append(ToolCall(id=tc.get("id") or f"call_{i}", name=fn.get("name", ""), input=args))
-        out = {"role": "assistant", "content": msg.get("content") or ""}
-        if msg.get("tool_calls"):
-            out["tool_calls"] = msg["tool_calls"]
-        return messages + [out], (msg.get("content") or "").strip(), calls
+            calls.append(ToolCall(id=c.get("id") or f"call_{i}", name=c["function"].get("name", ""), input=args))
+        said = {"role": "assistant", "content": m.get("content") or "", **({"tool_calls": m["tool_calls"]} if calls else {})}
+        return messages + [said], (m.get("content") or "").strip(), calls
 
     def results(self, messages: list, done: list[tuple[ToolCall, str, bool]]) -> list:
-        trimmed = lambda s: s if len(s) <= LOCAL_TOOL_CHARS else s[:LOCAL_TOOL_CHARS] + " ...[truncated]"
-        return messages + [{"role": "tool", "tool_name": c["name"], "content": ("ERROR: " if err else "") + trimmed(out)}
-                           for c, out, err in done]
+        return messages + [{"role": "tool", "tool_name": c["name"], "content": ("ERROR: " if bad else "") + out} for c, out, bad in done]
 
 
-LOCAL_HINT = """
-Call a tool whenever the question needs live data. To find a stop, call find_stop with the street names, then arrivals
-with the stop_id it returns (if several stops share the name, use the first). Answer from tool results only. For arrivals, list the next three buses as
-"route - N min - reason"; say if any is a likely ghost. For lists (ghost trips, late buses) include every item the tool
-returned, grouped by route. Do not add facts that are not in the tool results."""
-
-
-async def run_agent(question: str, verbose: bool = False, backend: str = "auto", model: str | None = None) -> str:
+# ---------------------------------------------------------------- the graph
+def graph(llm, use, question: str):
+    """use(name, arguments) -> (text, is it an error). Returns the compiled LangGraph graph."""
     from langgraph.graph import END, StateGraph
 
-    backend = pick_backend(backend)
-    params = StdioServerParameters(command=sys.executable, args=["-m", "ghostbus.mcp_server"], env=dict(os.environ))
-    async with stdio_client(params) as (r, w):
-        async with ClientSession(r, w) as session:
-            await session.initialize()
-            tools = [{"name": t.name, "description": t.description or "", "schema": t.inputSchema}
-                     for t in (await session.list_tools()).tools]
-            llm = ClaudeBackend(tools) if backend == "claude" else LocalBackend(tools, model or LOCAL_MODEL)
-            if verbose:
-                print(f"[backend: {backend}{'' if backend == 'claude' else ' / ' + llm.model}]", file=sys.stderr)
+    async def model(s: State) -> dict:
+        messages, text, calls = await llm.turn(s["messages"])
+        return {"messages": messages, "final": text, "calls": calls, "turns": s["turns"] + 1}
 
-            async def model_node(state: AgentState) -> dict:
-                msgs, text, calls = await llm.turn(state["messages"])
-                return {"messages": msgs, "final": text, "turns": state["turns"] + 1, "calls": calls}
+    async def tools(s: State) -> dict:
+        done = [(c, *await use(c["name"], c["input"])) for c in s["calls"]]
+        return {"messages": llm.results(s["messages"], done), "seen": s["seen"] + [out for _, out, _ in done], "calls": []}
 
-            async def tools_node(state: AgentState) -> dict:
-                done = []
-                for c in state["calls"]:
-                    if verbose:
-                        print(f"  -> {c['name']}({json.dumps(c['input'])})", file=sys.stderr)
-                    try:
-                        res = await session.call_tool(c["name"], c["input"])
-                        done.append((c, _tool_text(res), bool(res.isError)))
-                    except Exception as e:
-                        done.append((c, f"error: {e}", True))
-                return {"messages": llm.results(state["messages"], done), "calls": []}
+    async def check(s: State) -> dict:
+        wrong = made_up(s["final"], [question, *s["seen"]])
+        if not s["seen"] and not s["returned"]:  # it answered from memory
+            say = "You have not looked anything up. If this is about a King County Metro bus, call a tool now. If not, say in one sentence that you can't help with it."
+        elif wrong and not s["returned"]:
+            say = f"No tool returned {', '.join(wrong)}. Answer again, using only what the tools returned."
+        else:
+            told = [a for x in s["seen"] if (a := answer_in(x))]
+            return {"final": s["final"] if s["final"] and not wrong else told[-1] if told else LOST, "caught": s["caught"] + wrong, "calls": []}
+        return {"messages": s["messages"] + [{"role": "user", "content": say}], "returned": True, "caught": wrong, "final": ""}
 
-            def route(state: AgentState) -> str:
-                return "tools" if state["calls"] and state["turns"] < MAX_TURNS else END
-
-            g = StateGraph(AgentState)
-            g.add_node("model", model_node)
-            g.add_node("tools", tools_node)
-            g.set_entry_point("model")
-            g.add_conditional_edges("model", route, {"tools": "tools", END: END})
-            g.add_edge("tools", "model")
-            out = await g.compile().ainvoke(
-                {"messages": llm.start(question), "final": "", "turns": 0, "calls": []},
-                {"recursion_limit": 2 * MAX_TURNS + 2})
-            return out["final"]
+    g = StateGraph(State)
+    for name, f in (("model", model), ("tools", tools), ("check", check)):
+        g.add_node(name, f)
+    g.set_entry_point("model")
+    g.add_conditional_edges("model", lambda s: "tools" if s["calls"] and s["turns"] < MAX_TURNS else "check", {"tools": "tools", "check": "check"})
+    g.add_edge("tools", "model")
+    g.add_conditional_edges("check", lambda s: END if s["final"] else "model", {"model": "model", END: END})
+    return g.compile()
 
 
-async def run_offline(question: str) -> str:
-    """Deterministic router over the same MCP tools (no LLM) for testing without credentials."""
-    params = StdioServerParameters(command=sys.executable, args=["-m", "ghostbus.mcp_server"], env=dict(os.environ))
-    async with stdio_client(params) as (r, w):
-        async with ClientSession(r, w) as s:
-            await s.initialize()
-            q = question.lower()
-            call = lambda name, **kw: s.call_tool(name, kw)
-            if "ghost" in q:
-                d = json.loads(_tool_text(await call("ghost_trips")))
-                sm = d["summary"]
-                lines = [f"{sm['ghosts']} ghost trips so far today across {sm['ghost_routes']} routes "
-                         f"({sm['confirmed_ghosts']} confirmed, {sm['announced_cancellations']} announced cancellations)."]
-                lines += [f"  route {g['route']}: trip {g['trip_id']}" for g in d["ghosts"][:10]]
-                return "\n".join(lines)
-            if "late" in q and not re.search(r"\b\d{6,}\b", q):
-                rows = json.loads(_tool_text(await call("late_buses", min_delay_minutes=5)))
-                return "\n".join(f"route {x['route']} bus {x['vehicle']}: {round(x['delay_s'] / 60)} min late" for x in rows[:10]) or "No buses over 5 min late."
-            m = re.search(r"\b(\d{6,})\b", q)
-            if m:
-                d = json.loads(_tool_text(await call("explain_trip", trip_id=m.group(1))))
-                return d.get("summary", json.dumps(d))
-            stops = json.loads(_tool_text(await call("find_stop", query=question)))
-            if not stops:
-                return "No matching stop."
-            d = json.loads(_tool_text(await call("arrivals", stop_id=stops[0]["stop_id"])))
-            lines = [f"Arrivals at {d['stop']}:"]
-            for a in d["arrivals"][:8]:
-                tag = " (likely ghost)" if a["likely_ghost"] else ""
-                lines.append(f"  {a['route']} to {a['headsign']}: {max(0, round(a['minutes']))} min{tag}"
-                             + (f" - {a['why']}" if a.get("why") else ""))
-            return "\n".join(lines)
+def answer_in(result: str) -> str:
+    """The finished sentence of a tool's result."""
+    try:
+        return json.loads(result).get("answer", "")
+    except (ValueError, AttributeError):
+        return ""
+
+
+async def ask(question: str, url: str = URL, backend: str = "auto", model: str | None = None, seen=None) -> dict:
+    """{reply, calls: [(tool, arguments, result, seconds)], returned: did the check send a reply back, caught: made-up numbers it stopped, seconds}."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    seen, kind, t0, log = seen or (lambda line: None), pick_backend(backend), time.perf_counter(), []
+    async with streamable_http_client(url.rstrip("/") + "/mcp") as (r, w, _), ClientSession(r, w) as session:
+        hello = await session.initialize()
+        tools = [{"name": t.name, "description": t.description or "", "schema": t.inputSchema} for t in (await session.list_tools()).tools]
+        system = SYSTEM.format(about=hello.instructions or "")
+        llm = ClaudeBackend(tools, system) if kind == "claude" else LocalBackend(tools, system, model)
+        seen(f"[{llm.name}, {url}]")
+
+        async def use(name: str, args: dict) -> tuple[str, bool]:
+            t = time.perf_counter()
+            try:
+                res = await session.call_tool(name, args)
+                out, bad = "".join(getattr(c, "text", "") for c in res.content), bool(res.isError)
+            except Exception as e:  # an unknown tool, or a site that cannot be reached: the model is told, the rider is not left without an answer
+                out, bad = f"{type(e).__name__}: {e}", True
+            log.append((name, args, out, round(time.perf_counter() - t, 3)))
+            seen(f"  {name}({json.dumps(args)}) -> {answer_in(out) or out[:200]}")
+            return out, bad
+        s = await graph(llm, use, question).ainvoke({"messages": llm.start(question), "calls": [], "seen": [], "final": "", "turns": 0, "returned": False, "caught": []}, {"recursion_limit": 4 * MAX_TURNS})
+    return {"reply": s["final"], "calls": log, "returned": s["returned"], "caught": s["caught"], "seconds": round(time.perf_counter() - t0, 2)}
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("question", nargs="+")
-    ap.add_argument("--backend", choices=["auto", "claude", "local"], default="auto",
-                    help="claude (needs ANTHROPIC_API_KEY) or local (free, Ollama); auto picks")
-    ap.add_argument("--model", help=f"Ollama model for --backend local (default {LOCAL_MODEL})")
-    ap.add_argument("--offline", action="store_true", help="no LLM: deterministic router over the MCP tools")
-    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--backend", choices=["auto", "claude", "local"], default="auto")
+    ap.add_argument("--model", help=f"the Ollama model for --backend local ({LOCAL_MODEL})")
+    ap.add_argument("--url", default=URL, help="another copy of the site")
+    ap.add_argument("-v", "--verbose", action="store_true", help="show each tool call")
     a = ap.parse_args(argv)
-    q = " ".join(a.question)
-    print(asyncio.run(run_offline(q) if a.offline else run_agent(q, a.verbose, a.backend, a.model)))
+    print(asyncio.run(ask(" ".join(a.question), a.url, a.backend, a.model, (lambda x: print(x, file=sys.stderr)) if a.verbose else None))["reply"])
 
 
 if __name__ == "__main__":

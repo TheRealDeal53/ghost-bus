@@ -2,7 +2,7 @@
 
 ## Demo in five minutes
 
-No accounts or API keys: transit data and cameras are public, and the agent can run on a free local model.
+No accounts or API keys: transit data and cameras are public, and the AI helper can run on a free local model.
 
 ```bash
 # 1. build and test the database engine (~1 min)
@@ -20,18 +20,16 @@ curl -s -X POST localhost:8000/query -H 'content-type: application/json' \
 # 4. see a route exactly as it was at a past moment (rebuilt from the raw archive)
 ghostbus asof --route 7 --at "2026-12-01 17:30"
 
-# 5. ask the agent (free local model; uses Claude instead if ANTHROPIC_API_KEY is set)
+# 5. ask the AI helper (a free local model; Claude instead if ANTHROPIC_API_KEY is set). It looks things up on the live site
 ollama serve & ollama pull qwen2.5:7b
-ghostbus agent -v "When is the next bus at 3rd Ave & Pike St, and is it actually coming?"
+ghostbus agent -v "my app says the 7 toward downtown is 6 min away from 3rd and pike, is it really coming?"
 ```
 
 ```
-  -> find_stop({"query": "3rd Ave & Pike St"})
-  -> arrivals({"stop_id": "431"})
-- 21 - 0.7 min - This bus is running about on time.
-- C Line - 8.4 min - This bus is running about on time.
-- D Line - 14.8 min - About 10 min late. This trip started late, likely because the bus ran late on its previous trip.
+  -> next_bus({"stop": "3rd and pike", "route": "7", "toward": "downtown", "due": "6 min"})
 ```
+
+To give your own AI assistant the same three tools, point it at `https://ghost-bus-one.vercel.app/mcp` (no key), or let it start `ghostbus mcp` if it only takes local programs.
 
 ## Setup
 
@@ -89,7 +87,7 @@ Individual pieces (`ghostbus <command> --help`):
 ghostbus archive | ingest produce|consume|direct | serve --source live|kafka|replay
 ghostbus asof --route 7 --at "2026-12-01 17:30"
 ghostbus grpc serve --db data/ghostdb   /   ghostbus grpc query "SELECT count(*) FROM positions"
-ghostbus detect --follow | holding --route 7 | agent "..." | mcp
+ghostbus detect --follow | holding --route 7 | agent "..." | mcp      # GHOSTBUS_URL picks the site they ask
 engine/build/ghostdb_shell data/ghostdb   # SQL shell (\help); one process owns a database at a time
 ```
 

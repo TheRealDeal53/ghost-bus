@@ -4,7 +4,8 @@ const PUB = path.join(__dirname, "../../deploy/vercel/public/");
 const esc = (x) => String(x ?? ""), getJSON = async (u) => JSON.parse(fs.readFileSync(PUB + u, "utf8"));
 const load = new Function("esc", "getJSON", "ctx", `let NET = null, here = null; const S = ctx.S;\n${fs.readFileSync(PUB + "search.js", "utf8")}\nreturn { loadNet, options, tokens };`);
 const ctx = { S: {} }, { loadNet, options, tokens } = load(esc, getJSON, ctx), text = (o) => o.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-loadNet().then((net) => {
+module.exports.load = () => loadNet().then((net) => ({ net, options, S: ctx.S }));  // for test_helper.py
+if (require.main === module) loadNet().then((net) => {
   const first = (q) => options(net, q).find((o) => !o.head), name = (o) => net.stops[net.byId.get(o.to.stop)][1];
   if (process.argv.length > 2) return process.argv.slice(2).forEach((q) => { console.log(`\n## ${q}`); options(net, q).slice(0, 10).forEach((o) => console.log(o.head ? `  -- ${o.head}` : `  ${JSON.stringify(o.to)} ${text(o).slice(0, 110)}`)); });
   const plain = (x) => tokens(x).join(" ");  // a few stops differ only by a hyphen or by Avenue / Ave

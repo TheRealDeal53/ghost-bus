@@ -1,7 +1,7 @@
 name: Retrain when it helps
 # Every Monday, and whenever the monitor says the live model has slipped: grow a few more trees on the monitor's recordings, sit the
-# old and the new model down to an exam on the newest ones, and keep the new one only if it is better beyond doubt. The winner waits on
-# the `model-candidate` branch: deploy/deploy.sh and its tests decide whether riders get it.
+# old and the new model down to an exam on the newest ones, and keep the new one only if it is better beyond doubt. A winner waits on
+# a branch of its own, model-candidate-<run id>: deploy/deploy.sh and its tests decide whether riders get it.
 on:
   schedule: [{cron: "41 11 * * 1"}]
   workflow_dispatch:
@@ -31,9 +31,9 @@ jobs:
         run: |
           me="-c user.name=TheRealDeal53 -c user.email=177897579+TheRealDeal53@users.noreply.github.com"
           if jq -e .keep_new report.json > /dev/null; then
-            git switch -qc model-candidate && git add data/models/nowcast.npz
+            git switch -qc model-candidate-${{ github.run_id }} && git add data/models/nowcast.npz
             git $me commit -qm "Candidate model: $(jq -r .better_pct report.json)% less error than the live one on recordings neither had seen"
-            git push -qf origin model-candidate
+            git push -q origin model-candidate-${{ github.run_id }}
           fi
           git clone -qb metrics --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" metrics
           cd metrics && jq -c . ../report.json >> retrains.jsonl && git add retrains.jsonl

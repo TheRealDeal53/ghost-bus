@@ -23,7 +23,7 @@ function verdict(a, now) {
     case "upcoming": if (a.risk >= .25) return { tone: "late", title: "It might not come", brief: "Might not come", why: `${a.missed ? noShow(a) : "Trips like this one are often missing."} It isn't due yet, so check again before you go.` };  // falls through
     default: return { tone: "idle", title: "It hasn't left yet", brief: "Hasn't left yet", why: "This is the scheduled plan. We'll know more once the bus starts moving." };
   }
-  if (seen > QUIET_S) return { tone: "late", title: "We can't tell yet", brief: "Can't tell yet", why: `This bus last sent its location ${Math.round(seen / 60)} min ago. It may still be coming.` };
+  if (seen > QUIET_S) return { tone: "late", title: "We can't tell yet", brief: "Can't tell yet", why: `This bus ${seen < Infinity ? `last sent its location ${Math.round(seen / 60)} min ago` : "has stopped sending its location"}. It may still be coming.` };
   if (a.waiting) return { tone: "ok", title: "Yes, it's ready to go", brief: "At its first stop", why: "The bus is at its first stop, waiting to leave." };
   if (d >= LATE_MIN) return { tone: "late", title: `Yes, but ${d} min late`, brief: `Coming, ${d} min late`, why: "We can see it on GPS." };
   if (d <= -2) return { tone: "ok", title: `Yes, and ${-d} min early`, brief: `Coming, ${-d} min early`, why: "We can see it on GPS." };

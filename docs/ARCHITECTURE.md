@@ -19,7 +19,7 @@ Everything in this repository. `docker compose up` starts the Kafka part; the pu
                │   │                      └──► predictor: map-matching + Kalman lateness + incidents
                │   └── explanations (missing trip / blocked lane / congestion / bunching / late start)
                ▼
-   rider web page · JSON API ◄── MCP server ◄── LangGraph agent (Claude, or a free local model)
+   rider web page · JSON API · three tools for AI assistants (MCP) ◄── LangGraph helper (Claude, or a free local model)
 
  SDOT cameras (2 min) ──► faces/plates blurred in memory ──► Faster R-CNN ──► incidents
  JAX bunching simulator ──► evolution-strategies holding policy
@@ -94,7 +94,8 @@ engine read no segment ids from MANIFEST and served only the WAL (213K of 541K r
 | Prediction (replay) | `python/ghostbus/{predict,gbm,forecast}.py` | Kalman lateness filter; XGBoost correction with rolling-origin validation and SHAP; TF/Keras residual exported to ONNX |
 | Reproducibility | `python/ghostbus/asof.py` | Rebuild any route as it was at a past time from the raw archive |
 | Cameras | `python/ghostbus/{cameras,detect}.py` | Haar face/plate blur before disk; torchvision Faster R-CNN; stationary-vehicle tracking |
-| Agent | `python/ghostbus/{mcp_server,agent}.py` | MCP server over the rider API; LangGraph graph on Claude or a local Ollama model |
+| Tools for AI assistants | `python/ghostbus/{names,helper,mcp_http,mcp_server}.py` | What a rider says → which stop and which bus (the page's own search, in Python); three questions with one checked sentence each; MCP at `/mcp`, current protocol and two older ones, or as a local program |
+| AI helper | `python/ghostbus/agent.py`, `bench/agent_eval.py` | LangGraph: model → tools → model → check. A reply with a number no tool returned goes back once, then the tool's own sentence is used. Claude, or a free local model |
 | Holding RL | `python/ghostbus/holding.py` | JAX bunching simulator (jit + vmap), evolution-strategies policy search |
 | Linux / ops | `Dockerfile`, `docker-compose.yml`, `docker/`, `monitoring/` | Engine build + tests on Linux, perf/bpftrace profiling image, slim serving image; `docker compose up` runs Kafka, PostGIS, the pipeline, Prometheus with alerts and Grafana (localhost:3000) |
 | Reliability | `chaos/`, `bench/load.js`, `scripts/{e2e,smoke,monitor}.py` | Crash and corruption tests, open-loop load test, end-to-end stack test, post-deploy check, live accuracy scoring |

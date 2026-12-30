@@ -12,7 +12,7 @@ pw = pytest.importorskip("playwright.sync_api")
 import uvicorn  # noqa: E402
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def browser():
     with pw.sync_playwright() as p:
         try:

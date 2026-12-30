@@ -15,11 +15,11 @@ dependencies = [  # core: archive, ingest, rider service, prediction (ONNX), gho
 [project.optional-dependencies]
 vision = ["opencv-python>=4.10,<5", "torch", "torchvision"]          # camera incidents
 ml = ["tensorflow", "onnx", "tf2onnx", "xgboost", "shap", "scikit-learn", "jax", "optax"]
-agent = ["mcp", "langgraph", "anthropic", "httpx"]                      # MCP server + LangGraph agent
+agent = ["mcp>=1.30,<2", "langgraph", "anthropic", "httpx"]            # LangGraph agent + local MCP program
 analytics = ["duckdb", "geopandas", "shapely", "pyspark"]               # lake, PostGIS cross-checks, Spark
 rpc = ["grpcio", "grpcio-tools"]
 all = ["ghostbus[vision,ml,agent,analytics,rpc]"]
-dev = ["pytest", "httpx", "playwright", "ghostbus[all]"]
+dev = ["pytest", "httpx", "playwright", "mcp-types", "ghostbus[all]"]
 
 [project.scripts]
 ghostbus = "ghostbus.cli:main"
