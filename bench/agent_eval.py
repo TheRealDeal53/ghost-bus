@@ -367,10 +367,11 @@ def count_in(t: str, route: str, about: str) -> float | None:
     t = re.sub(r"\b(the|route|bus|buses on|trips on|on) " + re.escape(route.lower()) + r"\b", r"\1 ", t)
     bare = re.sub(r"\b" + re.escape(route.lower()) + r" (?=(line )?(bus|trip|ghost|route)|(has|have) (\d|no\b))", " ", t)
     parts = re.split(r"(?<=[.!?:;\n])\s+", bare if re.search(r"\d|\bno(ne|t)?\b", bare) else t)
+    number = lambda x: re.search(r"\b(\d{1,3}|none|no|not any|aren't any|isn't any|zero)\b(?! longer)", re.sub(r"\b(has|have|having|with)((?: \w+){0,2}) no bus", r"\1\2 nobus", x))  # "has no bus" is what a ghost is, not how many
     for part in [x for x in parts if re.search(about, x)] or parts:
-        m = re.search(r"\b(\d+|none|no|not any|aren't any|isn't any|zero)\b(?! longer)", part)
-        if m:
-            return float(m[1]) if m[1].isdigit() else 0.0
+        for piece in [c for c in re.split(r",? (?:and|but|while|with) |; ", part) if re.search(about, c)] + [part]:  # "6 are late, and 1 trip has no bus" says two things
+            if m := number(piece):
+                return float(m[1]) if m[1].isdigit() else 0.0
     return None
 
 

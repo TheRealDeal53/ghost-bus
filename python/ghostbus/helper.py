@@ -409,12 +409,13 @@ class Helper:
                 ways.setdefault(t["sched"].dir if t["sched"] is not None else None, []).append(t)
             each = "" if len(routes) != 1 or not late or len(ways) < 2 else ": " + ", ".join(  # late one way says nothing about the other
                 f"{sum(t in late for t in l) or 'none'} of {len(l)} toward {clean(statistics.mode(t['headsign'] for t in l))}" for l in sorted(ways.values(), key=len, reverse=True))
-            told.append((f"{len(late)} {'is' if len(late) == 1 else 'are'} {late_minutes} or more minutes late{each}." if late else f"None is {late_minutes} or more minutes late.")
+            them = " of them" if len(run) > 1 else ""
+            told.append((f"{len(late)}{them} {'is' if len(late) == 1 else 'are'} {late_minutes} or more minutes late{each}." if late else f"None{them} is {late_minutes} or more minutes late.")
                         + (f" The latest is {top} min late, toward {clean(worst['headsign'])}{'' if routes else ' on the ' + worst['route']}." if top >= 1 else ""))
         elif quiet:
             told.append("This line usually runs without sharing its location, so I can't see how it is doing. Go by the timetable.")
-        told.append(f"{many(len(gone), 'trip', 'trips')} probably {'has' if len(gone) == 1 else 'have'} no bus: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5]) + "." if gone
-                    else "No trip looks like a ghost.")
+        told.append(f"{many(len(gone), 'ghost', 'ghosts')}: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5])
+                    + (f"; and {len(gone) - 5} more" if len(gone) > 5 else "") + f" probably {'has' if len(gone) == 1 else 'have'} no bus." if gone else "No trip looks like a ghost.")
         if off:
             told.append(f"Metro canceled {many(len(off), 'trip', 'trips')}.")
         told += self._old(s, now)

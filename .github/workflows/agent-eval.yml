@@ -8,6 +8,7 @@ on:
       worlds: {description: "tuned, test, or names separated by commas", default: tuned}
       versions: {description: "before, after, or both", default: both}
       parts: {description: "machines a moment is shared among, 1 to 4", default: "2"}
+      kinds: {description: "only these kinds of question, separated by commas (empty: all)", default: ""}
 permissions: {contents: read}
 env: {OLLAMA: 0.40.4, OLLAMA_MODELS: /home/runner/models, OLLAMA_NUM_PARALLEL: 1, OLLAMA_KEEP_ALIVE: "-1", GHOSTBUS_LOCAL_MODEL: "qwen2.5:7b", MACHINE: "GitHub runner, 4 CPUs"}
 jobs:
@@ -58,10 +59,11 @@ jobs:
       - uses: actions/cache/restore@v6
         with: {path: "/home/runner/ollama\n/home/runner/models", key: "ollama-${{ env.OLLAMA }}-${{ env.GHOSTBUS_LOCAL_MODEL }}", fail-on-cache-miss: true}
       - name: ask
+        env: {KINDS: "${{ inputs.kinds }}"}
         run: |
           ~/ollama/bin/ollama serve > ollama.log 2>&1 &
           curl -sf --retry 20 --retry-connrefused --retry-delay 1 localhost:11434
-          python bench/agent_eval.py --run ${{ matrix.world }} --version ${{ matrix.version }} --part ${{ matrix.part }} --show
+          python bench/agent_eval.py --run ${{ matrix.world }} --version ${{ matrix.version }} --part ${{ matrix.part }} --kinds "$KINDS" --show
       - uses: actions/upload-artifact@v7
         with: {name: "agent-${{ matrix.world }}-${{ matrix.version }}-${{ strategy.job-index }}", path: bench/agent_runs/*.json, retention-days: 90}
       - if: failure()
