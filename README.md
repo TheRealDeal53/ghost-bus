@@ -47,6 +47,7 @@ flowchart TD
     ghost --> site
 
     site --> push["Phone alerts<br/>(schedule + queue)"]
+    site --> mcp["Tools for<br/>AI assistants (MCP)"]
     site --> obs["Logs, grouped errors,<br/>uptime check"]
     site --> score["Independent score of<br/>what riders were told"]
     score -. "retrain if it slips" .-> train
@@ -83,6 +84,7 @@ same tests, and neither is why it is fast.
 | Correct the agency's estimate | Predict from scratch | It is already within 1.8 minutes on average, 10 minutes ahead. The model only has to learn where it is usually wrong | We go down when their feed does, and say so |
 | Warn only when a missing bus is more likely than not | Flagging everything suspicious | A false "not coming" makes someone miss a real bus, which is worse than waiting | 3 in 10 missing buses go unannounced, and lines that rarely send GPS are never judged |
 | A new model has to win an exam | Retraining on a timer | New data can make a model worse. It is replaced only if the new one is better beyond doubt on recordings neither has seen | A small real gain may be left on the table |
+| Tools that answer in one checked sentence | Handing an AI model the raw data | A small free model misreads lists, times and look-alike stops. Now code finds the stop, compares the buses and words the answer; the model only picks the tool. What it looks up and what it says are both checked | It can only answer what a tool covers, and says so otherwise |
 | Schedule + queue for alerts | A database of users | No accounts, names or emails. A saved commute is a stop, a route, a time and the browser's push address, and turning alerts off deletes it | Tied to Vercel, and may start up to 15 minutes late, so it starts early |
 | Plain JavaScript | A framework | The first page needs no build step and no map until one is shown | More care needed by hand: hence tests in a real browser |
 
@@ -107,6 +109,7 @@ Every push runs all of this:
   losing an optimisation fails the build even on a slow machine.
 * **Predictions:** each stage against a made-up agency whose true answer is known, and the shipped model against real trips it never saw. If it stops beating the official time, the build fails.
 * **Monitoring:** a model that slips must be noticed, one bad check must not raise an alarm, and a retrain that is no better must be thrown away.
+* **AI helper:** a stop, a bus or a number that nobody gave it must be caught, on the way in and on the way out. Before a change ships, a real model also answers hundreds of questions with known answers.
 * **Website:** the real pages in a real browser, including a ghost bus, a dead feed and a 320-pixel phone.
 * **Everything together:** the one-container site, and the full Kafka stack on live data.
 

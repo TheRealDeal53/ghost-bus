@@ -127,7 +127,7 @@ def test_a_ghost_comes_first_in_the_answer_and_the_next_real_bus_second(w):
     asked = w.api.HELPER.call("next_bus", {"stop": stop, "route": t.route_name, "toward": t.head, "due": f"{m} min"})
     assert asked["answer"].startswith(f"The {t.route_name} toward ") and "is probably not coming" in asked["answer"].split(".")[0], asked["answer"]
     line = w.api.HELPER.call("line_status", {"route": t.route_name})
-    assert line["trips_without_a_bus"] == 1 and re.search(r"\b1 (other )?trip is a ghost: the .* probably has no bus\.", line["answer"])
+    assert line["trips_without_a_bus"] == 1 and re.search(r" and 1 ghost bus: the .* probably has no bus\.", line["answer"])
 
 
 def test_which_comes_first_and_the_bus_an_app_promised(w):
@@ -351,6 +351,8 @@ def test_numbers_are_read_the_way_people_write_them():
     n = agent.numbers
     assert n("About 12 min, at 5:42 PM") == n("about twelve minutes at 5:42 p.m.") == {"12min", "5:42pm"} and n('{"minutes_late": 4, "late_buses": 3}') == {"4min", "3"}
     assert agent.made_up("The 7 at 3rd Ave: 12 min", ["the 7 at 3rd", '{"minutes": 12}']) == [] and agent.made_up("7 min", ["the 7"]) == ["7min"] and agent.made_up("5:42", ["at 5:42 PM"]) == []
+    line = '{"answer": "Right now the 49 has 5 buses on GPS and no ghost buses. 2 of the 5 on GPS are 5 or more minutes late.", "late_buses": 2, "trips_without_a_bus": 0}'  # a late bus is not a ghost
+    assert agent.made_up("There are two ghost buses on the 49.", [line]) == agent.made_up("2 likely ghosts", [line]) == ["2 ghosts"] and agent.made_up("There are no 49 ghost buses, 0 ghosts. 2 buses are late.", [line]) == []
 
 
 def test_a_stop_and_a_direction_that_got_mixed_up(N):

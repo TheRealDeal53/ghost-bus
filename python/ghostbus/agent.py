@@ -68,9 +68,10 @@ WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven
 
 def numbers(text: str) -> set[str]:
     """What a text says in numbers, by kind: "The 7 at 3rd Ave comes in 12 min, at 5:42 PM" -> {7, 3rd, 12min, 5:42pm}. A tool's result is read the same way:
-    "minutes_late": 4 is 4min."""
-    t, out = re.sub(r"\b(" + "|".join(WORDS) + r")(?=[ -](?:minutes?|min|buses|trips)\b)", lambda m: WORDS[m[1]], text.lower()), set()
-    for pattern, kind in ((r"\b(\d{1,2}:\d{2})\s*(am|pm|a\.m|p\.m)\b", None), (r"\b(\d+)(?:st|nd|rd|th)\b", "th"), (r"\b(\d+)[ -]*(?:mins?|minutes?)\b", "min"), (r'"[a-z_]*minutes[a-z_]*": (\d+)', "min"), (r"\b(\d+(?::\d+)?)\b", "")):
+    "minutes_late": 4 is 4min. "2 ghost buses" is a kind of its own, so that two late buses can never become two ghosts."""
+    t, out = re.sub(r"\b(" + "|".join(WORDS) + r")(?=[ -](?:minutes?|min|buses|trips|(?:\w+ )?ghosts?)\b)", lambda m: WORDS[m[1]], text.lower()), set()
+    for pattern, kind in ((r"\b(\d{1,2}:\d{2})\s*(am|pm|a\.m|p\.m)\b", None), (r"\b(\d+)(?:st|nd|rd|th)\b", "th"), (r"\b(\d+)[ -]*(?:mins?|minutes?)\b", "min"), (r'"[a-z_]*minutes[a-z_]*": (\d+)', "min"),
+                          (r"(?<!\bno )(?<!\bany )\b(\d+)(?: \w+)? ghosts?\b", " ghosts"), (r'"trips_without_a_bus": (\d+)', " ghosts"), (r"\b(\d+(?::\d+)?)\b", "")):
         out |= {(m[1].lstrip("0") or "0") + (m[2].replace(".", "") if kind is None else kind) for m in re.finditer(pattern, t)}
         t = re.sub(pattern, " ", t)
     return out

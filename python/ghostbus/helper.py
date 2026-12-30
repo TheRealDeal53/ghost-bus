@@ -400,7 +400,10 @@ class Helper:
         gone, off = ([t for t in mine if t["status"] == k] for k in ("likely_ghost", "canceled"))
         who, many = f"the {listed(routes)}" if routes else "the whole network", lambda n, w="bus", ws="buses": f"{n} {w if n == 1 else ws}"
         quiet = routes and all(not self.site.NOSHOW.tracked(i) for i in self.site.PACK.meta["routes"] if self.site.ROUTE_NAME[i] in routes)
-        told.append(f"Right now {who} has {many(len(run))} on GPS.")
+        blind = quiet and not run and not gone  # nothing seen on a line that hides: no reason to say that no bus is missing
+        ghosts = f"{many(len(gone), 'ghost bus', 'ghost buses')}: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5]) + (
+            f"; and {len(gone) - 5} more" if len(gone) > 5 else "") + f" probably {'has' if len(gone) == 1 else 'have'} no bus" if gone else "no ghost buses"
+        told.append(f"Right now {who} has {many(len(run))} on GPS{'' if blind else ' and ' + ghosts}.")  # the ghosts come first: said last, a small model took the late buses for them
         worst = max(run, key=lambda t: t["delay_s"] or 0, default=None)
         top = whole((worst["delay_s"] or 0) / 60) if run else 0
         if run:
@@ -409,13 +412,11 @@ class Helper:
                 ways.setdefault(t["sched"].dir if t["sched"] is not None else None, []).append(t)
             each = "" if len(routes) != 1 or not late or len(ways) < 2 else ": " + ", ".join(  # late one way says nothing about the other
                 f"{sum(t in late for t in l) or 'none'} of {len(l)} toward {clean(statistics.mode(t['headsign'] for t in l))}" for l in sorted(ways.values(), key=len, reverse=True))
-            them = " of them" if len(run) > 1 else ""
+            them = f" of the {len(run)} buses on GPS" if len(run) > 1 else ""
             told.append((f"{len(late)}{them} {'is' if len(late) == 1 else 'are'} {late_minutes} or more minutes late{each}." if late else f"None{them} is {late_minutes} or more minutes late.")
                         + (f" The latest is {top} min late, toward {clean(worst['headsign'])}{'' if routes else ' on the ' + worst['route']}." if top >= 1 else ""))
         elif quiet:
-            told.append("This line usually runs without sharing its location, so I can't see how it is doing. Go by the timetable.")
-        told.append(f"{len(gone)} {'other ' if run else ''}{'trip is a ghost' if len(gone) == 1 else 'trips are ghosts'}: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5])
-                    + (f"; and {len(gone) - 5} more" if len(gone) > 5 else "") + f" probably {'has' if len(gone) == 1 else 'have'} no bus." if gone else "No trip looks like a ghost.")
+            told.append("This line usually runs without sharing its location, so I can't see how it is doing or whether a bus is missing. Go by the timetable.")
         if off:
             told.append(f"Metro canceled {many(len(off), 'trip', 'trips')}.")
         told += self._old(s, now)
