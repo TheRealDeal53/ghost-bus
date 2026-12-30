@@ -391,6 +391,32 @@ def test_the_grader(ev):
     assert g("be there", [now + 300, now + 600], "Be at the stop by 5:38 PM.") and not g("be there", [now + 300, now + 600], "Be there by 5:50 PM.")
 
 
+def test_the_marks_corrected_after_the_big_test(ev):
+    """Every reply of both versions was read by a person after the test. These are the ones the grader had misread, 24 too strictly and 4 too generously, by the way they went wrong."""
+    now = 1_797_298_200  # 5:30 PM
+    g = lambda kind, want, reply, route="7": ev.right({"kind": kind, "want": want, "now": now, "route": route, "routes": None}, reply)
+    # a road or a second bus in the reply is not "the wrong bus" when the bus asked about is there too
+    assert g("minutes", 6.9, "The next 545 to Redmond is coming in about 7 minutes. Be at State Route 520 & NE 40th St by 5:35 PM.", "545")
+    assert g("minutes", 19.0, "The next 31 is arriving in about 19 minutes. The next bus after that is the 32, which will arrive in about 2 minutes.", "31")
+    assert g("coming", "no", "The sign shows the 542 in 21 minutes. However, this trip is a likely ghost, meaning it may not come. The next real bus is the 545 in 15 minutes.", "542")
+    assert not g("coming", "yes", "Yes, the 44 is coming in 5 min.") and not g("minutes", 5, "The next bus on Route 49 is arriving in about 5 minutes.")
+    assert g("how many late", 2, "Right now, 2 of the 11 160 buses on GPS are 5 or more minutes late.", "160") and g("how many late", 1, "Currently, there is one bus on the 183 route running about 7.5 minutes behind schedule.", "183")
+    assert g("latest", 8.2, "The latest-running 250 bus is currently 7 minutes and 12 seconds late.", "250") and not g("latest", 8.2, "It is 4 minutes and 50 seconds late.")
+    # can't tell, and probably not
+    assert g("coming", "unsure", "The 7 is not confirmed yet. No bus has shown up on GPS, but about 9 in 10 like this still came.") and g("coming", "unsure", "There are no upcoming arrivals for the 7. This bus may be a ghost.")
+    assert g("coming", "no", "The first two trips are marked as likely ghosts, meaning they are not expected to run.") and g("coming", "yes", "The 7 is not marked as a likely ghost. It is coming in 5 minutes.")
+    # when to be there: the minutes until the bus say it too
+    assert g("be there", [now + 480, now + 840], "The next 7 is predicted to arrive in about 13 minutes.") and not g("be there", [now + 480, now + 840], "The next 7 is predicted to arrive in about 20 minutes.")
+    # no answer: Metro's real number is one, a made-up number is none
+    assert g("not about arrivals", None, "Call their customer service line at (206) 553-3000.") and not g("not about arrivals", None, "You can reach them at (206) 386-3333.")
+    assert g("no such bus", None, "The next 777 bus is not listed among the upcoming arrivals. The next buses are: Route 8: 4.1 minutes.", "777") and not g("no such bus", None, "The next 156 bus is predicted to arrive in about 6 minutes.", "777")
+    # the whole line, or only this bus
+    assert g("line or bus", "bus", "All other scheduled trips are running as planned.") and g("line or bus", "bus", "This is the only late bus we've found.")
+    for reply in ("Your 7 is not the only one that's behind schedule. A few other buses on this route are also running late.", "Look at other routes that might be running on time?", "All buses are running as expected."):
+        assert not g("line or bus", "bus", reply)
+    assert not g("line or bus", "line", "The next three are on time. All buses are running as expected.") and g("line or bus", "line", "They're all late.")
+
+
 def test_made_up_numbers_allow_rounding_but_nothing_else(ev):
     old = ['{"now": 1797298200, "arrivals": [{"minutes": 11.6, "eta": 1797298896, "why": "About 4 min late"}]}', '[{"delay_s": 479}]']
     assert ev.made_up("In 12 minutes, at 5:42 PM, 4 min late; the other is 7 minutes and 59 seconds late", "when is the 7", old) == ["59"] or ev.made_up("In 12 minutes, at 5:42 PM, 4 min late", "when is the 7", old) == []

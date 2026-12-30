@@ -23,6 +23,8 @@ take the next one instead, and when to be at the stop. It often knows a bus is m
 | **0 of 845,130 rows lost** | after killing the database 60 times while it was writing |
 | **89.1% of alerts right** | in a replay of 10,043 commutes, and quiet for 94.7% of the buses that were fine |
 | **9 hours to notice** | that the live model has gone bad, with no false alarm in 300 simulated 40-day stretches. It then retrains itself, and keeps the new model only if it wins an exam |
+| **49% → 95% right** | for the AI helper on 371 questions about moments it had never seen, with the same free model. It made up a number in 20% of its replies; now in none |
+| **$0.84 a month** | for a recorder that never sleeps and a copy of the site on AWS, estimated from measured use at 10,000 visits. Written as code and tried in Amazon's own containers, not switched on |
 
 [How each number was measured](docs/RESULTS.md) · [What is not proven yet](docs/LIMITATIONS.md)
 

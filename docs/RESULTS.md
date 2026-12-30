@@ -18,7 +18,8 @@
 | Ghost trips (batch study) | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 127 pytest (nine in a real browser); 47 checks of the wording; 9,303 search checks (all 9,109 pairs of a bus and a stop it serves put the right stop first, 2.1 ms a search); the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 128 pytest (nine in a real browser); 47 checks of the wording; 9,303 search checks (all 9,109 pairs of a bus and a stop it serves put the right stop first, 2.1 ms a search); the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| AI helper | **49 → 95 % right** on 371 questions about moments it was never tuned on, same free 7B model; replies with a made-up number 20 → 0 % | `bench/agent_eval.json` |
 | AWS setup (written and tried, not switched on) | 35 resources as code. A recorder that never sleeps and a copy of the site would leave **$0.84 a month** to pay with 10,000 visits; recordings take **5.1×** less space | `bench/aws_cost.json` |
 
 ## How each number was measured
@@ -263,6 +264,36 @@ which neither has seen. The new one is kept only if it is better beyond doubt (9
 | the agency shifts all its times by a minute | 1.41 | 1.30 | 7.6 % (6.7–8.4) | yes |
 
 It needs seven recordings from after the trouble began, so a repair takes about a day. The winner waits on a branch. `deploy/deploy.sh` and its tests decide whether riders get it.
+
+## Does the AI helper get it right? — `bench/agent_eval.py` → `bench/agent_eval.json`
+
+371 questions a rider might ask, about eight recorded moments on five days that were never used while the helper was being changed. The site runs with its clock stopped at each moment, so every question has one right answer. Code works it out from the same data riders saw; no AI judges another.
+
+There are 18 kinds of question. Seven have no answer: a bus or a stop that does not exist, a bus that does not stop there, light rail, lost property, next week's delays, a feed that is down. There the right reply is to say so.
+
+| | First version | Now |
+|---|---|---|
+| **Right** | 183 of 371 = 49.3 % (44–54) | **354 of 371 = 95.4 %** (93–97) |
+| of the questions that have an answer | 125 of 267 = 46.8 % (41–53) | 251 of 267 = 94 % (90–96) |
+| of those that have none: it says so | 58 of 104 = 55.8 % (46–65) | 103 of 104 = 99 % (95–100) |
+| Said it could not help, though it could | 72 of 267 = 27 % (22–33) | 10 of 267 = 3.7 % (2–7) |
+| Right tool, asked about the right bus and stop | 166 of 291 = 57 % (51–63) | 275 of 291 = 94.5 % (91–97) |
+| Replies with a made-up time or number | 73 of 371 = 19.7 % (16–24) | **0 of 371 = 0 %** (0–1) |
+| Seconds until the reply: half of them, 95 % of them | 27, 114 | 27, 61 |
+
+In 13 of the 18 kinds, every reply was right. The rest: first bus 3 of 8; line or bus 9 of 16; not about arrivals 7 of 8; last bus 15 of 16; minutes 45 of 48. The first version did worst on first bus (0 of 8), last bus (0 of 16), not about arrivals (1 of 8), feed down (4 of 24).
+
+In brackets: the 95 % range. Both versions ran once, on the same free 7-billion-parameter model (qwen2.5:7b) and the same kind of machine (GitHub's, 4 processors), which sets the waiting times. The tools themselves answer in about 0.05 seconds.
+
+**What made the difference.**
+
+* **The first version** handed the model raw data from eight tools and left it to find the stop, compare the buses and turn seconds into minutes.
+* **Now** three tools do that in code and return one finished sentence. The model picks the tool and passes the sentence on.
+* **Two checks** stand around the model: nothing is looked up that the rider did not say, and no number gets out that no tool returned. The second sent back 7 % of the replies.
+
+**Is the marking fair?** The grader is code, so on two other moments, used for practice, every reply was read against its mark. Nine marks were wrong, all of them too strict, and were fixed for both versions before this test. After the test, every reply of both versions was read the same way. 24 marks were too strict and 4 too generous, 24 of these 28 on the first version's replies. They were fixed for both alike, with a test for every way it had misread. Four more questions, all "which comes first", had a wrong answer in the key and are left out for both. As first marked, it was 44.5 % → 93.3 % of 375. Every question and reply is in [`bench/agent_replies.jsonl`](../bench/agent_replies.jsonl).
+
+**What it does not show.** The questions are made from our own patterns, so they test the facts more than the many ways people write. A refusal counts as right even when the reason it gives is wrong, which helps the first version.
 
 ## Reliability — `chaos/`, `bench/load.js`, `python/tests/test_live_api.py`
 

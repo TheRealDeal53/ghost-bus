@@ -20,6 +20,7 @@
   incident-specific accuracy claim from the earlier short evaluation has been withdrawn.
 * **AVX2** kernels are compiled and tested only where x86 hardware is available; measured numbers are NEON.
 * **Holding policy** runs in simulation only; rider demand is assumed.
+* **The AI helper was tested on questions made from our own patterns.** The facts in them are real, the wording is ours; real riders will ask in ways it has not seen.
 * **AWS is written and tried, not switched on.** The setup ran against a stand-in for AWS and inside Amazon's Lambda containers, never in a real account. CloudFront's rules, the spending alarm and the
   permissions are only checked for form ([what was tried](DEPLOY.md#e-aws)).
 * Not built: Superset dashboard, Flink/Airflow, Kubernetes.
