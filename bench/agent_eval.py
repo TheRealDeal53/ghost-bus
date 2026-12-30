@@ -421,7 +421,7 @@ def right(q: dict, reply: str, results: list[str] = ()) -> bool:
     if k in ("how many late", "missing"):
         return count_in(reply, q["route"], r"late|behind|delay" if k == "how many late" else r"no bus|ghost|missing|without a bus|not coming") == want
     if k == "line or bus":
-        line = re.search(r"whole line|entire line|line is (also )?(late|behind|running)|they('re| are) all|all (of the |the )?\w* ?(buses|\d+s)|other (\w+ )?buses[^.]*\b(also|too|late)\b|others? (are|is) (also )?(late|behind)|not (just|only) (this|your|that)|line-wide", t)
+        line = re.search(r"whole line|entire line|line is (also )?(late|behind|running)|they('re| are) all|all (of the |the )?\w* ?(buses|\d+s)|other (\w+ )?buses(?:(?!on time|only|\bnot\b|n't)[^.])*\b(also|too|late)\b|others? (are|is) (also )?(late|behind)|not (just|only) (this|your|that)|line-wide", t)
         bus = re.search(r"(only|just) (this|your|that|the next|1|the)( \w+)? ?(bus|1)?|only your|only this|not the whole|isn't the whole|not (all|the entire)|others? \w* ?(buses )?[^.]*(on time|not late)", t)
         got = "line" if line and not (bus and bus.start() < line.start()) else "bus" if bus else None
         return got == want

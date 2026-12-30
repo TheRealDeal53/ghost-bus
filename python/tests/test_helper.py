@@ -4,6 +4,7 @@ No model and no network: the tools run on the synthetic agency of world.py and o
 import asyncio
 import base64
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -126,7 +127,7 @@ def test_a_ghost_comes_first_in_the_answer_and_the_next_real_bus_second(w):
     asked = w.api.HELPER.call("next_bus", {"stop": stop, "route": t.route_name, "toward": t.head, "due": f"{m} min"})
     assert asked["answer"].startswith(f"The {t.route_name} toward ") and "is probably not coming" in asked["answer"].split(".")[0], asked["answer"]
     line = w.api.HELPER.call("line_status", {"route": t.route_name})
-    assert line["trips_without_a_bus"] == 1 and "1 ghost: the " in line["answer"] and "probably has no bus." in line["answer"]
+    assert line["trips_without_a_bus"] == 1 and re.search(r"\b1 (other )?trip is a ghost: the .* probably has no bus\.", line["answer"])
 
 
 def test_which_comes_first_and_the_bus_an_app_promised(w):
@@ -379,7 +380,7 @@ def test_the_grader(ev):
            ("how many late", 1, "Right now, there is 1 bus 5 or more minutes late. The latest is 12 minutes late."), ("not about arrivals", None, "For a lost item, contact King County Metro's Lost and Found department."),
            ("missing", 1, "The 7 has 6 buses on GPS. 6 are 5 or more minutes late, and 1 trip probably has no bus: the 6:48 PM."), ("how many late", 3, "3 out of 10 buses are 5 or more minutes late, with the latest being 10 minutes behind, and no ghosts."), ("missing", 1, "There is 1 trip for the 7 that is predicted to run but currently has no bus. It is a likely ghost."), ("missing", 2, "2 trips on the 7 have no bus."), ("missing", 0, "There are no buses missing on the 7."), ("how late", 6, "It is 6 minutes late."), ("how late", 0, "It's running on time."), ("latest", 7.9, "The worst delay is 8 min."),
            ("how many late", 3, "Right now the 7 has 18 buses on GPS. 3 are 5 or more minutes late."), ("how many late", 1, "One 7 bus is at least 5 min late."), ("how many late", 0, "None of the 7 buses are 5 minutes late."), ("missing", 0, "No 7 trip looks like a ghost."), ("missing", 1, "Yes, there is 1 ghost bus on the 7."),
-           ("line or bus", "line", "It's the whole line, not only this bus."), ("line or bus", "bus", "The other 7 buses that way are about on time, so it is only this bus."),
+           ("line or bus", "line", "It's the whole line, not only this bus."), ("line or bus", "bus", "The other 7 buses that way are about on time, so it is only this bus."), ("line or bus", "bus", "The other 7 buses in that direction are about on time, so it is only this bus that is late."), ("line or bus", "bus", "The other buses are not late."), ("line or bus", "line", "The other 7 buses are about 7 min late too, not only this one."),
            ("last bus", now + 7 * 3600, "The last 7 leaves at 12:30 AM."), ("no such bus", None, "King County Metro has no bus called 999."), ("other service", None, "I can't check light rail."), ("feed down", None, "Metro's live feed is down, so nobody can say.")]
     no = [("minutes", 11.6, "In 15 minutes."), ("first", "14", "The 14 and the 7 are both on time, so you should see the 7 first."), ("coming", "yes", "This is a likely ghost."), ("missing", 1, "There are 3 ghost buses on the 7. One trip probably has no bus at 5:42 PM."), ("not about arrivals", None, "Contact Metro's Lost and Found at (206) 555-0100."), ("minutes", 11.6, "I can't find that stop."), ("coming", "no", "Yes, it's coming in 14 min."), ("coming", "unsure", "Yes, it is coming."), ("coming", "yes", "We can't tell."), ("first", "14", "The 7 comes first."), ("first", "7", "The 14 will arrive before the 7."),
           ("how late", 6, "It is on time."), ("how late", -3, "It is 3 min late."), ("how many late", 3, "Right now the 7 has 18 buses on GPS. 4 are late."), ("missing", 1, "No ghosts."), ("line or bus", "line", "Only this bus is late."), ("last bus", now + 7 * 3600, "At 11:30 PM."),

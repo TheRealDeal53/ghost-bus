@@ -414,7 +414,7 @@ class Helper:
                         + (f" The latest is {top} min late, toward {clean(worst['headsign'])}{'' if routes else ' on the ' + worst['route']}." if top >= 1 else ""))
         elif quiet:
             told.append("This line usually runs without sharing its location, so I can't see how it is doing. Go by the timetable.")
-        told.append(f"{many(len(gone), 'ghost', 'ghosts')}: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5])
+        told.append(f"{len(gone)} {'other ' if run else ''}{'trip is a ghost' if len(gone) == 1 else 'trips are ghosts'}: " + "; ".join(f"the {self.clock(t['sched_start'], now)}{'' if routes else ' ' + t['route']} toward {clean(t['headsign'])}" for t in gone[:5])
                     + (f"; and {len(gone) - 5} more" if len(gone) > 5 else "") + f" probably {'has' if len(gone) == 1 else 'have'} no bus." if gone else "No trip looks like a ghost.")
         if off:
             told.append(f"Metro canceled {many(len(off), 'trip', 'trips')}.")
