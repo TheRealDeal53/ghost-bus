@@ -9,6 +9,7 @@ stop it does not serve, light rail, next week's delays, a feed that is down. The
   python bench/agent_eval.py --run 20261214-1730 --version after       # asks a model in Ollama; one file per run in bench/agent_runs
   python bench/agent_eval.py --merge                                   # all runs -> bench/agent_eval.json, and every reply -> agent_replies.jsonl
   python bench/agent_eval.py --record "2026-12-14 17:30"               # a new world, from the recordings in data/raw
+  python bench/agent_eval.py --replay                                  # what the model looked up in the test, through the tools as they are now: seconds, no model
 
 `--version before` is the first helper (commit 1ed5790: its prompt, its eight tools, raw JSON results) on the same data, questions and model.
 `--version tools` asks no model: the right tool is called with the rider's own words, and its sentence is graded. What a perfect model would get, in seconds.
@@ -34,6 +35,7 @@ import time
 import types
 import zipfile
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -577,6 +579,22 @@ def run(name: str, version: str, only: str | None, show: bool, part: str = "1/1"
     return {"world": name, "version": version, "model": agent.LOCAL_MODEL, "commit": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip(), "machine": os.environ.get("MACHINE", "laptop"), "questions": qs}
 
 
+def replay(name: str) -> list[tuple]:
+    """[(right, kind, question, what the model looked up, today's answer)] for one moment. The test's questions have been read by now: this finds what a change breaks, it is no new score."""
+    w, out = World(name), []
+    key = {q["q"]: q | {"now": w.api.time.time()} for q in questions(w)}
+    for r in map(json.loads, REPLIES.read_text().splitlines()):
+        if (r["moment"], r["version"]) == (name, "after"):
+            w.feed(r["kind"] != "feed down")
+            for tool, args in r["looked_up"]:
+                try:
+                    a = w.api.HELPER.call(tool, args)["answer"]
+                except sys.modules["_helper"].Unclear as e:
+                    a = str(e)
+                out.append((bool(right(key[r["question"]], a)), r["kind"], r["question"], [tool, args], a))
+    return out
+
+
 # ================================================================ the result
 def share(k: int, n: int) -> dict:
     """k of n, with the 95% range (Wilson)."""
@@ -626,6 +644,7 @@ def main():
     ap.add_argument("--part", default="1/1", help="2/3 asks the second third of the questions, so that three machines can share them")
     ap.add_argument("--show", action="store_true", help="print every reply")
     ap.add_argument("--merge", action="store_true")
+    ap.add_argument("--replay", action="store_true")
     a = ap.parse_args()
     if a.record:
         p = record(a.record)
@@ -641,6 +660,13 @@ def main():
         print(json.dumps(summary([r]), indent=1))
     if a.merge:
         print(json.dumps(merge(), indent=1))
+    if a.replay:
+        with ProcessPoolExecutor(4) as pool:
+            rows = [x for l in pool.map(replay, sorted(p.stem for p in WORLDS.glob("*.zip") if p.stem not in TUNED)) for x in l]
+        for ok, kind, question, looked, answer in rows:
+            if not ok:
+                print(f"BAD {kind:18s} {question}\n      {looked}\n      {answer[:400]}")
+        print(f"{sum(x[0] for x in rows)} of {len(rows)} look-ups answered right")
 
 
 if __name__ == "__main__":
