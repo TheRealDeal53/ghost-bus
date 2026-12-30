@@ -1,0 +1,57 @@
+{
+ "prices_of": "2026-12-18",
+ "region": "us-west-2",
+ "visits": 10000,
+ "note": "estimated from measured use and list prices; nothing here has been billed",
+ "month_1": {
+  "list_price": {
+   "recorder": 1.09,
+   "site": 1.27,
+   "watching": 0.4,
+   "total": 2.77
+  },
+  "after_what_is_always_free": {
+   "recorder": 0.58,
+   "site": 0.09,
+   "watching": 0.0,
+   "total": 0.67
+  }
+ },
+ "month_12": {
+  "list_price": {
+   "recorder": 1.26,
+   "site": 1.27,
+   "watching": 0.4,
+   "total": 2.94
+  },
+  "after_what_is_always_free": {
+   "recorder": 0.75,
+   "site": 0.09,
+   "watching": 0.0,
+   "total": 0.84
+  }
+ },
+ "recorder_by_item": {
+  "lambda_gb_s": 0.067,
+  "lambda_request": 0.018,
+  "schedule": 0.088,
+  "queue_request": 0.315,
+  "s3_put": 0.442,
+  "s3_get": 0.035,
+  "s3_gb": 0.088,
+  "cold_gb": 0.169,
+  "to_cold": 0.015,
+  "log_gb": 0.026
+ },
+ "site_by_item": {
+  "lambda_gb_s": 0.069,
+  "lambda_request": 0.09,
+  "schedule": 0.009,
+  "s3_put": 0.051,
+  "s3_get": 0.011,
+  "log_gb": 0.132,
+  "image_gb": 0.031,
+  "cdn_request": 0.44,
+  "cdn_gb": 0.442
+ }
+}

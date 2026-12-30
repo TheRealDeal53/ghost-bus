@@ -76,6 +76,36 @@ to another C++ runtime loaded in the Python process. `istream >> uint32_t` then 
 engine read no segment ids from MANIFEST and served only the WAL (213K of 541K rows). The build now uses
 `-Wl,--exclude-libs,ALL`, and the engine refuses to open a table whose MANIFEST does not parse.
 
+## AI helper: a check on both sides of the model
+
+```
+ question ──► model ──► check in ──► tools on the site ──► model ──► check out ──► reply
+              (picks)   (did the rider   (match names, compare,   (words it)   (is every number
+                         say that?)       write the answer)                     from a tool?)
+```
+
+* **The tools do the work.** `next_bus`, `line_status` and `timetable` take a bus and a stop the way people say them and return one finished sentence, in the page's own words. The model never sees an id, a timestamp or a long list.
+* **On the way in**, a stop, bus or direction the rider never named is not looked up. Small models invent "northbound", or copy a stop out of their instructions. If the rider gave the number on the stop's sign, that number wins.
+* **On the way out**, every number and time has to be in what the tools returned. If one is not, the reply goes back once, and after that the rider gets the tool's own sentence.
+
+Any assistant can use the same tools at `/mcp`. [How often it is right](RESULTS.md#does-the-ai-helper-get-it-right--benchagent_evalpy--benchagent_evaljson).
+
+## On AWS: written and tried, not switched on
+
+`deploy/aws/` holds 35 resources as code (OpenTofu). The part that matters is a recorder that does not stop when a laptop is closed.
+
+```
+ every 30 s ──► poll (256 MB function) ──► S3 hot/ ──► pack, once an hour ──► S3 archive/, 5× smaller ──► cheaper storage after 30 days
+ a visitor ──► CloudFront ──► the site's own container in a function ◄──► S3 state/ (what its copies share)
+ alarms: recordings missing, packing fails, the site fails, spending ──► email
+```
+
+* **Silence is an alarm.** A recorder that has stopped sends no errors, so its alarm counts good recordings and goes off when they are missing.
+* **Nothing is deleted on trust.** `pack` reads the finished file back and compares it with every poll before it deletes one.
+* **No servers and no stored keys.** Each function has its own role, allowed to touch only its own part of the bucket.
+
+It runs in CI against a stand-in for AWS and inside Amazon's own Lambda containers. [What was tried, what was not, and what a month would cost](DEPLOY.md#e-aws).
+
 ## Components
 
 | Area | Where | What |
@@ -95,7 +125,8 @@ engine read no segment ids from MANIFEST and served only the WAL (213K of 541K r
 | Reproducibility | `python/ghostbus/asof.py` | Rebuild any route as it was at a past time from the raw archive |
 | Cameras | `python/ghostbus/{cameras,detect}.py` | Haar face/plate blur before disk; torchvision Faster R-CNN; stationary-vehicle tracking |
 | Tools for AI assistants | `python/ghostbus/{names,helper,mcp_http,mcp_server}.py` | What a rider says → which stop and which bus (the page's own search, in Python); three questions with one checked sentence each; MCP at `/mcp`, current protocol and two older ones, or as a local program |
-| AI helper | `python/ghostbus/agent.py`, `bench/agent_eval.py` | LangGraph: model → tools → model → check. A reply with a number no tool returned goes back once, then the tool's own sentence is used. Claude, or a free local model |
+| AI helper | `python/ghostbus/agent.py`, `bench/agent_eval.py` | LangGraph: model → check → tools → model → check. Looks up only what the rider said, and lets no number through that no tool returned. Claude, or a free local model |
 | Holding RL | `python/ghostbus/holding.py` | JAX bunching simulator (jit + vmap), evolution-strategies policy search |
+| AWS | `deploy/aws/` | OpenTofu: a recorder that never sleeps, a copy of the site, alarms and a budget; tried in CI, and priced from measured use (`cost.py`). Not switched on |
 | Linux / ops | `Dockerfile`, `docker-compose.yml`, `docker/`, `monitoring/` | Engine build + tests on Linux, perf/bpftrace profiling image, slim serving image; `docker compose up` runs Kafka, PostGIS, the pipeline, Prometheus with alerts and Grafana (localhost:3000) |
 | Reliability | `chaos/`, `bench/load.js`, `scripts/{e2e,smoke,monitor}.py` | Crash and corruption tests, open-loop load test, end-to-end stack test, post-deploy check, live accuracy scoring |

@@ -1,0 +1,39 @@
+{
+ "archive": {
+  "gb_a_day": 0.126,
+  "times_smaller_than_gzip": 5.1,
+  "from": "49 fully recorded hours of December 2026 (1,469 MB as gzip files), packed by recorder.py; seven hours of the day were never recorded and count like the nearest one"
+ },
+ "visit": {
+  "requests": 44,
+  "kb": 520,
+  "from": "a browser on the live site for 3 minutes: 13 files, 4 answers, then 3 more every 20 seconds. As if CloudFront had kept none of them"
+ },
+ "machine": "aarch64, 4 processors",
+ "date": "2026-12-30",
+ "poll": {
+  "memory_mb": 256,
+  "ms": 199.5,
+  "ms_p95": 258,
+  "peak_mb": 61,
+  "bytes": 22648,
+  "polls": 120,
+  "local_time": "09:55"
+ },
+ "pack": {
+  "memory_mb": 1024,
+  "ms": 907,
+  "peak_mb": 96,
+  "polls": 120,
+  "before": 2717764,
+  "after": 104129
+ },
+ "site": {
+  "memory_mb": 1769,
+  "cold_ms": 1328,
+  "ms": 6.7,
+  "ms_p95": 5,
+  "requests": 60,
+  "image_gb": 0.31
+ }
+}

@@ -18,7 +18,8 @@
 | Ghost trips (batch study) | **75 trips on 17 routes**, 1.9 % of 3,867 fully observed predicted trips | `ghostbus.duckdb: fct_daily_ghosts` |
 | Map-matching | 7.2 % of positions > 20 m off route; **83 %** of those snapped by PostGIS; GeoPandas agrees within 1 m on 100 % | `data/eval/geomatch.json` |
 | Learned bus holding (simulated) | **53 %** less rider wait, headway CV 0.89 → 0.20 | `data/models/holding_results.json` |
-| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 101 pytest (eight in a real browser); 47 checks of the wording; 9,289 search checks (all 9,109 pairs of a bus and a stop it serves put the right stop first, 2.0 ms a search); the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| Tests | 139,005 engine checks, clean under ASan, UBSan and TSan on every push; 36 dbt data tests; 127 pytest (nine in a real browser); 47 checks of the wording; 9,303 search checks (all 9,109 pairs of a bus and a stop it serves put the right stop first, 2.1 ms a search); the whole Docker stack end to end on live data | `.github/workflows/ci.yml` |
+| AWS setup (written and tried, not switched on) | 35 resources as code. A recorder that never sleeps and a copy of the site would leave **$0.84 a month** to pay with 10,000 visits; recordings take **5.1×** less space | `bench/aws_cost.json` |
 
 ## How each number was measured
 
@@ -276,6 +277,19 @@ What breaking it on purpose found, all fixed and now covered by a test:
   minute at 200 requests/s, p95 fell from 871 ms to 3.4 ms once requests stopped waiting for the refresh (see *Before and after*).
 * On x86 the LLVM backend passed an ARM-only flag, and a failed compile failed the query. It now interprets instead.
 * The site showed buses waiting at their first stop as up to 28 min *early*, reading a layover as progress.
+
+## AWS: what it would use, and what that costs — `deploy/aws/test.py`, `deploy/aws/cost.py` → `bench/aws_usage.json`, `bench/aws_cost.json`
+
+Nothing here has run in a real AWS account. The functions ran inside Amazon's own Lambda containers on an Arm machine, with the memory and the share of a processor Lambda would give them, on Metro's live feeds at 2 AM:
+
+| | Memory given / used | Time |
+|---|---|---|
+| read the feeds and store them (120 times) | 256 / 61 MB | median 200 ms, p95 258 ms |
+| pack one hour of recordings into one file | 1,024 / 96 MB | 0.9 s |
+| start a new copy of the site and show the page | 1,769 MB | 1.3 s |
+| answer for one stop, first time and later | | 455 ms with fetching the feeds, then 5 ms |
+
+By day a poll carries more buses and takes longer; the bill hardly notices ([what a month would cost](DEPLOY.md#e-aws)). Storage was measured on 49 fully recorded hours of December: 1,469 MB as the recorder writes them, 288 MB packed.
 
 ## Earlier study: replay-based model with SHAP — `ghostbus evaluate` + `ghostbus gbm` → `data/eval/`
 
