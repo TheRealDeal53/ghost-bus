@@ -1,10 +1,10 @@
 {
- "at": 1798763449,
+ "at": 1798790705,
  "model": "2026-12-29",
- "checks": 5,
- "shortfall": 0.0,
+ "checks": 6,
+ "shortfall": 0.27,
  "alarm_at": 4.0,
- "since": null,
+ "since": 1798787993,
  "drift": false,
  "where": {
   "Time of day": {
@@ -25,12 +25,12 @@
     "in_range_pct": 79.3
    },
    "Night": {
-    "checks": 5,
-    "predictions": 2985,
-    "official_mae_min": 2.101,
-    "ours_mae_min": 1.756,
-    "better_pct": 16.4,
-    "in_range_pct": 82.6
+    "checks": 6,
+    "predictions": 3717,
+    "official_mae_min": 2.052,
+    "ours_mae_min": 1.707,
+    "better_pct": 16.8,
+    "in_range_pct": 82.0
    },
    "Morning": {
     "checks": 3,
@@ -51,22 +51,22 @@
     "in_range_pct": 81.7
    },
    "Monday to Friday": {
-    "checks": 11,
-    "predictions": 19048,
-    "official_mae_min": 1.881,
-    "ours_mae_min": 1.427,
-    "better_pct": 24.2,
+    "checks": 12,
+    "predictions": 19780,
+    "official_mae_min": 1.88,
+    "ours_mae_min": 1.43,
+    "better_pct": 24.0,
     "in_range_pct": 80.9
    }
   },
   "Weather": {
    "Dry": {
-    "checks": 13,
-    "predictions": 19211,
-    "official_mae_min": 1.785,
-    "ours_mae_min": 1.444,
-    "better_pct": 19.1,
-    "in_range_pct": 82.3
+    "checks": 15,
+    "predictions": 22374,
+    "official_mae_min": 1.811,
+    "ours_mae_min": 1.435,
+    "better_pct": 20.7,
+    "in_range_pct": 81.5
    },
    "Rain or snow": {
     "checks": 4,
@@ -78,7 +78,14 @@
    }
   }
  },
- "weak_routes": [],
+ "weak_routes": [
+  {
+   "route": "D Line",
+   "predictions": 203,
+   "official_mae_min": 1.25,
+   "ours_mae_min": 1.27
+  }
+ ],
  "riders": {
   "reports": 0,
   "trips": 0,
