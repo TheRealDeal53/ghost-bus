@@ -1,8 +1,8 @@
 {
- "at": 1798850329,
+ "at": 1798875370,
  "model": "2026-12-29",
- "checks": 8,
- "shortfall": 0.96,
+ "checks": 9,
+ "shortfall": 0.93,
  "alarm_at": 4.0,
  "since": 1798847616,
  "drift": false,
@@ -25,12 +25,12 @@
     "in_range_pct": 79.7
    },
    "Night": {
-    "checks": 6,
-    "predictions": 3717,
-    "official_mae_min": 2.052,
-    "ours_mae_min": 1.707,
-    "better_pct": 16.8,
-    "in_range_pct": 82.0
+    "checks": 7,
+    "predictions": 4322,
+    "official_mae_min": 1.98,
+    "ours_mae_min": 1.639,
+    "better_pct": 17.2,
+    "in_range_pct": 82.3
    },
    "Morning": {
     "checks": 4,
@@ -51,22 +51,22 @@
     "in_range_pct": 81.7
    },
    "Monday to Friday": {
-    "checks": 14,
-    "predictions": 22629,
-    "official_mae_min": 1.841,
-    "ours_mae_min": 1.409,
-    "better_pct": 23.5,
+    "checks": 15,
+    "predictions": 23234,
+    "official_mae_min": 1.833,
+    "ours_mae_min": 1.404,
+    "better_pct": 23.4,
     "in_range_pct": 81.0
    }
   },
   "Weather": {
    "Dry": {
-    "checks": 17,
-    "predictions": 25223,
-    "official_mae_min": 1.784,
-    "ours_mae_min": 1.416,
+    "checks": 18,
+    "predictions": 25828,
+    "official_mae_min": 1.778,
+    "ours_mae_min": 1.412,
     "better_pct": 20.6,
-    "in_range_pct": 81.5
+    "in_range_pct": 81.6
    },
    "Rain or snow": {
     "checks": 4,
